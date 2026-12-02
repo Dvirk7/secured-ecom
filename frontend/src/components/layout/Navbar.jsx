@@ -266,6 +266,9 @@ function Navbar() {
               <Link to="/register" className="btn btn-secondary">
                 Register
               </Link>
+              <Link to="/admin/login" className="nav-admin-link" title="Administrator access">
+                Admin access
+              </Link>
             </>
           )}
           {/* Cart Icon always at the rightmost */}
