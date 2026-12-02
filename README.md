@@ -111,3 +111,10 @@ Deploy the backend first, set its exact frontend origin in `FRONTEND_URL`, then 
 - Redis is an ephemeral supporting service in this project. Recreating it does not recreate or delete MongoDB collections; cached/recent activity and old Redis lockout/blacklist entries are not restored.
 - Keep `.env` files and all provider credentials out of Git. Configure secrets in the hosting dashboard.
 - Before production rollout, confirm MongoDB Atlas backups/snapshots and verify the exact `MONGODB_URI` database name.
+
+
+## Order totals and invoice delivery
+
+New orders store `subtotal`, `shippingFee`, `totalPrice`, and `paymentMethod` separately. Shipping follows the storefront rule: ₹50 when the product subtotal is ₹500 or less, and free shipping above ₹500. The backend recalculates these values from current product prices; it does not trust a browser-submitted total.
+
+Customers can generate a signed invoice link from My Orders. The invoice page is print-friendly and can be saved as a PDF from the browser. Signed links expire after 30 days. Optional SMS delivery uses Twilio; configure these variables in the backend hosting environment (Railway), not Vercel: `BACKEND_PUBLIC_URL`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and either `TWILIO_FROM` or `TWILIO_MESSAGING_SERVICE_SID`. Use a Twilio sender/messaging service enabled for the destination country and comply with applicable messaging and consent rules. Without these credentials, invoice links still generate and can be opened manually.

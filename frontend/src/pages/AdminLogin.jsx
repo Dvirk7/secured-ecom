@@ -87,8 +87,7 @@ function AdminLogin() {
         </form>
 
         <div className="auth-links">
-          <a href="/login">User Login</a>
-          <a href="/seller/login">Seller Login</a>
+          <a href="/login">Buyer / Seller Login</a>
         </div>
       </div>
     </div>

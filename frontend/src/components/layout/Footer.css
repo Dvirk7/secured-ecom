@@ -35,3 +35,4 @@
     gap: 0.5rem;
   }
 }
+.footer{background:#0d2338;color:#d5e2e9;padding:30px 0;margin-top:55px;border-top:1px solid rgba(255,255,255,.08)}.footer .container{max-width:1320px;text-align:left}.footer-links{justify-content:flex-start;gap:22px;flex-wrap:wrap}.footer-links a{color:#b9cbd5;font-size:.82rem}.footer-links a:hover{color:#8be2d5}.footer p{color:#8299a8;font-size:.78rem;line-height:1.6}@media(max-width:768px){.footer .container{padding:0 18px}.footer-links{flex-direction:row;gap:13px}}

@@ -59,7 +59,7 @@ function SellerOrders() {
       ) : (
         <div className="orders-container">
           {orders.map((order) => (
-            <div key={order._id} className="order-card">
+            <div key={order._id} className="order-card seller-order-card">
               <div className="order-header">
                 <div>
                   <h3>Order #{order._id.slice(-8)}</h3>
@@ -93,25 +93,32 @@ function SellerOrders() {
                 ))}
               </div>
 
-              <div className="order-total">
-                <strong>Total: ₹{order.totalPrice?.toLocaleString()}</strong>
+              <div className="seller-order-pricing">
+                <div><span>Subtotal</span><strong>₹{Number(order.subtotal ?? order.items.reduce((sum, item) => sum + Number(item.price || 0) * item.quantity, 0)).toLocaleString('en-IN')}</strong></div>
+                <div><span>Shipping</span><strong>{Number(order.shippingFee ?? Math.max(0, Number(order.totalPrice || 0) - Number(order.subtotal ?? order.items.reduce((sum, item) => sum + Number(item.price || 0) * item.quantity, 0)))) === 0 ? 'FREE' : `₹${Number(order.shippingFee ?? Math.max(0, Number(order.totalPrice || 0) - Number(order.subtotal ?? order.items.reduce((sum, item) => sum + Number(item.price || 0) * item.quantity, 0)))).toLocaleString('en-IN')}`}</strong></div>
+                <div className="seller-order-grand-total"><span>Customer total</span><strong>₹{Number(order.totalPrice || 0).toLocaleString('en-IN')}</strong></div>
               </div>
 
               <div className="order-actions">
-                <label htmlFor={`status-${order._id}`}>Update Status:</label>
-                <select
-                  id={`status-${order._id}`}
-                  value={order.status}
-                  onChange={(e) => handleStatusChange(order._id, e.target.value)}
-                  disabled={updateStatusMutation.isPending || order.status === 'delivered' || order.status === 'cancelled'}
-                  className="status-select"
-                >
-                  <option value="pending">Pending</option>
-                  <option value="confirmed">Confirmed</option>
-                  <option value="shipped">Shipped</option>
-                  <option value="delivered">Delivered</option>
-                  <option value="cancelled" disabled>Cancelled</option>
-                </select>
+                {order.status === 'pending' ? (
+                  <>
+                    <label>Review the items and accept to begin fulfilment:</label>
+                    <button className="accept-order-button" onClick={() => handleStatusChange(order._id, 'confirmed')} disabled={updateStatusMutation.isPending}>
+                      {updateStatusMutation.isPending ? 'Updating…' : 'Accept order →'}
+                    </button>
+                  </>
+                ) : order.status !== 'delivered' && order.status !== 'cancelled' ? (
+                  <>
+                    <label htmlFor={`status-${order._id}`}>Update fulfilment:</label>
+                    <select id={`status-${order._id}`} value={order.status} onChange={(e) => handleStatusChange(order._id, e.target.value)} disabled={updateStatusMutation.isPending} className="status-select">
+                      <option value="confirmed">Confirmed</option>
+                      <option value="shipped">Shipped</option>
+                      <option value="delivered">Delivered</option>
+                    </select>
+                  </>
+                ) : (
+                  <strong className="fulfilment-complete">Fulfilment {order.status}</strong>
+                )}
               </div>
             </div>
           ))}

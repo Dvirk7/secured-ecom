@@ -18,14 +18,14 @@ function Home() {
       {/* Hero Section */}
       <section className="hero">
         <div className="hero-content">
-          <h1>Welcome to Our E-Commerce Store</h1>
-          <p>Discover amazing products at great prices</p>
+          <h1>Find your next everyday favourite.</h1>
+          <p>Thoughtfully picked essentials, useful discoveries and great value — all in one place.</p>
           <div className="hero-buttons">
             <Link to="/products" className="btn btn-primary">
-              Shop Now
+              Explore the collection
             </Link>
             <Link to="/register" className="btn btn-secondary">
-              Get Started
+              Create your account
             </Link>
           </div>
         </div>

@@ -7,7 +7,10 @@ const Order_Schema = new mongoose.Schema({
     quantity: { type: Number, required: true, min: 1 },
     price: { type: Number, required: true, min: 0 }
   }],
+  subtotal: { type: Number, min: 0 },
+  shippingFee: { type: Number, min: 0 },
   totalPrice: { type: Number, required: true, min: 0 },
+  paymentMethod: { type: String, default: "Cash on Delivery" },
   status: { 
     type: String, 
     enum: ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled'],

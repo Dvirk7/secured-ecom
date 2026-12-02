@@ -51,7 +51,7 @@ function Products() {
   return (
     <div className="products-page">
       <div className="products-header">
-        <h1>Products</h1>
+        <div><div className="page-kicker">THE COLLECTION</div><h1>Explore products</h1></div>
 
         <form onSubmit={handleSearch} className="search-form">
           <input
