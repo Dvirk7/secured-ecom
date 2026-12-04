@@ -11,6 +11,8 @@ describe('User Registration Tests', () => {
     const testDbUri = process.env.MONGODB_TEST_URI || 'mongodb://localhost:27017/ecommerce-test';
     if (mongoose.connection.readyState === 0) {
       await mongoose.connect(testDbUri);
+    } else if (mongoose.connection.readyState === 2) {
+      await mongoose.connection.asPromise();
     }
     // Wait for MongoDB connection to be fully ready
     if (mongoose.connection.readyState !== 1) {
@@ -35,7 +37,7 @@ describe('User Registration Tests', () => {
       const userData = {
         name: 'Test User',
         phone: '1234567890',  // Different from login tests
-        password: 'testpass123',
+        password: 'UnitTest-Only-Strong-Password-2026',
         address: '123 Test Street, Test City'
       };
 
@@ -62,7 +64,7 @@ describe('User Registration Tests', () => {
       const userData = {
         name: 'Duplicate User',
         phone: '1234567890', // Same as above
-        password: 'testpass123',
+        password: 'UnitTest-Only-Strong-Password-2026',
         address: '456 Another Street'
       };
 
@@ -79,7 +81,7 @@ describe('User Registration Tests', () => {
       const userData = {
         name: 'Invalid Phone User',
         phone: '',
-        password: 'testpass123',
+        password: 'UnitTest-Only-Strong-Password-2026',
         address: '789 Test Avenue'
       };
 
@@ -127,7 +129,7 @@ describe('User Registration Tests', () => {
       const userData = {
         name: 'A',
         phone: '9876543213',
-        password: 'testpass123',
+        password: 'UnitTest-Only-Strong-Password-2026',
         address: '789 Test Avenue'
       };
 
@@ -144,7 +146,7 @@ describe('User Registration Tests', () => {
       const userData = {
         name: 'Test User',
         phone: '9876543214',
-        password: 'testpass123',
+        password: 'UnitTest-Only-Strong-Password-2026',
         address: 'ABC'
       };
 
@@ -167,7 +169,7 @@ describe('User Registration Tests', () => {
       const sellerData = {
         name: 'Test Seller',
         email: 'registertest@example.com',  // Different from login tests
-        password: 'sellerpass123'
+        password: 'Seller-UnitTest-Only-Strong-Password-2026'
       };
 
       const response = await request(app)
@@ -193,7 +195,7 @@ describe('User Registration Tests', () => {
       const sellerData = {
         name: 'Duplicate Seller',
         email: 'registertest@example.com', // Same as above
-        password: 'sellerpass123'
+        password: 'Seller-UnitTest-Only-Strong-Password-2026'
       };
 
       const response = await request(app)
@@ -209,7 +211,7 @@ describe('User Registration Tests', () => {
       const sellerData = {
         name: 'Invalid Email Seller',
         email: 'notanemail',
-        password: 'sellerpass123'
+        password: 'Seller-UnitTest-Only-Strong-Password-2026'
       };
 
       const response = await request(app)

@@ -6,8 +6,12 @@ import { logSecurityEvent, LOG_LEVEL, SECURITY_EVENT } from '../middleware/secur
 
 const router = express.Router();
 
-// Apply auth middleware to all seller routes
-router.use(authMiddleware);
+// Every seller route is role-gated server-side; frontend route guards are not security controls.
+const requireSeller = (req, res, next) => {
+  if (req.userRole !== 'seller') return res.status(403).json({ error: 'Seller access required.' });
+  next();
+};
+router.use(authMiddleware, requireSeller);
 
 // Get products created by the logged-in seller
 router.get('/products', async (req, res) => {
@@ -24,10 +28,16 @@ router.get('/orders', async (req, res) => {
   try {
     const products = await Product.find({ seller: req.user._id });
     const productIds = products.map(p => p._id);
-    const orders = await Order.find({ 'items.product': { $in: productIds } })
+    const candidates = await Order.find({ 'items.product': { $in: productIds } })
       .populate('user', 'name phone')
       .populate('items.product')
       .sort({ createdAt: -1 });
+    // The current data model has one order-level status. Only expose orders
+    // whose complete item set belongs to this seller; mixed orders are hidden
+    // rather than leaking another seller's fulfilment details.
+    const orders = candidates.filter((order) => order.items.length > 0 && order.items.every((item) =>
+      item.product && item.product.seller?.toString() === req.user._id.toString()
+    ));
     res.json(orders);
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch orders' });
@@ -71,15 +81,18 @@ router.patch('/orders/:orderId/status', async (req, res) => {
     }
 
     const previousStatus = order.status;
-    order.status = status;
-    if (status === 'delivered') order.deliveredAt = new Date();
-    await order.save();
+    const updated = await Order.findOneAndUpdate(
+      { _id: order._id, status: previousStatus },
+      { $set: { status, ...(status === 'delivered' ? { deliveredAt: new Date() } : {}) } },
+      { new: true }
+    );
+    if (!updated) return res.status(409).json({ error: 'Order status changed. Refresh and try again.' });
 
     logSecurityEvent({ event: SECURITY_EVENT.ORDER_STATUS_UPDATED, level: LOG_LEVEL.INFO, req,
       userId: req.user._id.toString(), role: 'seller', message: 'Seller updated order fulfilment status',
       meta: { orderId: req.params.orderId, previousStatus, newStatus: status } });
 
-    const updatedOrder = await Order.findById(order._id)
+    const updatedOrder = await Order.findById(updated._id)
       .populate('user', 'name phone')
       .populate('items.product');
     res.json(updatedOrder);

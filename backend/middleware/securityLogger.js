@@ -55,6 +55,11 @@ export const SECURITY_EVENT = {
   ADMIN_SELLER_MODIFIED: 'ADMIN_SELLER_MODIFIED',
   ORDER_STATUS_UPDATED: 'ORDER_STATUS_UPDATED',
   SUSPICIOUS_ACTIVITY: 'SUSPICIOUS_ACTIVITY',
+  SESSION_IP_CHANGE: 'SESSION_IP_CHANGE',
+  IP_BLOCKLIST_DENIED: 'IP_BLOCKLIST_DENIED',
+  IP_BLOCKLIST_ADDED: 'IP_BLOCKLIST_ADDED',
+  IP_BLOCKLIST_REMOVED: 'IP_BLOCKLIST_REMOVED',
+  SECURITY_REPORT_EXPORTED: 'SECURITY_REPORT_EXPORTED',
 };
 
 
@@ -94,10 +99,40 @@ function detectRepeatedFailures(entry) {
   return null;
 }
 
+// Correlate a successful login with recent failures and detect rapid source-IP
+// changes for the same account. These are analyst signals, not auto-lock rules.
+const recentSuccessfulSessions = new Map();
+function detectLoginAnomalies(entry) {
+  if (!entry.userId || !entry.ip || entry.ip === 'unknown' || entry.event !== SECURITY_EVENT.LOGIN_SUCCESS) return [];
+  const alerts = [];
+  const now = Date.now();
+  const failures = failedLoginsByIp.get(entry.ip);
+  const recentFailures = failures?.times?.filter((time) => now - time <= ALERT_WINDOW_MS).length || 0;
+  if (recentFailures >= 3) {
+    alerts.push({ event: SECURITY_EVENT.SUSPICIOUS_ACTIVITY, level: LOG_LEVEL.CRITICAL,
+      message: 'Successful sign-in followed multiple failed authentication attempts from the same IP',
+      meta: { detectionRule: 'FAILURES_THEN_SUCCESS', failureCount: recentFailures, windowMinutes: 10, confidence: 'medium' } });
+  }
+  const previous = recentSuccessfulSessions.get(entry.userId);
+  if (previous && previous.ip !== entry.ip && now - previous.at <= 30 * 60 * 1000) {
+    alerts.push({ event: SECURITY_EVENT.SESSION_IP_CHANGE, level: LOG_LEVEL.WARN,
+      message: 'Account signed in from a different IP within 30 minutes',
+      meta: { detectionRule: 'SESSION_SOURCE_CHANGE', previousIp: previous.ip, currentIp: entry.ip, confidence: 'low' } });
+  }
+  if (recentSuccessfulSessions.size >= 10000 && !previous) recentSuccessfulSessions.delete(recentSuccessfulSessions.keys().next().value);
+  recentSuccessfulSessions.set(entry.userId, { ip: entry.ip, at: now });
+  return alerts;
+}
+
 /**
  * Core logging function.
  * Writes a JSON line to logs/security.log and echoes to console.
  */
+function safeRequestPath(req) {
+  const pathValue = String(req?.path || req?.originalUrl || '').split('?')[0];
+  return pathValue.replace(/(\/invoice\/[^/]+\/)[^/]+/i, '$1[REDACTED]');
+}
+
 function writeLog(entry) {
   const line = JSON.stringify(entry) + '\n';
 
@@ -147,7 +182,7 @@ export function logSecurityEvent({ event, level = LOG_LEVEL.INFO, req, userId, r
     requestId: req?.requestId || 'unknown',
     ip: req?.ip || req?.connection?.remoteAddress || 'unknown',
     method: req?.method,
-    path: req?.originalUrl,
+    path: safeRequestPath(req),
     userAgent: req?.headers?.['user-agent'],
     userId: userId || null,
     role: role || null,
@@ -156,6 +191,11 @@ export function logSecurityEvent({ event, level = LOG_LEVEL.INFO, req, userId, r
   };
 
   writeLog(entry);
+
+  const correlatedAlerts = detectLoginAnomalies(entry);
+  for (const alert of correlatedAlerts) {
+    writeLog({ ...entry, ...alert, timestamp: new Date().toISOString() });
+  }
 
   const failureCount = detectRepeatedFailures(entry);
   if (failureCount) {
@@ -206,7 +246,7 @@ export function httpAuditLogger(req, res, next) {
       event: 'HTTP_REQUEST',
       level,
       req,
-      message: `${req.method} ${req.originalUrl} → ${res.statusCode} (${duration}ms)`,
+      message: `${req.method} ${safeRequestPath(req)} → ${res.statusCode} (${duration}ms)`,
       meta: { statusCode: res.statusCode, duration },
     });
   });

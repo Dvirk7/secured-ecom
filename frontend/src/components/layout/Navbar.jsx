@@ -25,7 +25,6 @@ function Navbar() {
         wsRef.current = new WebSocket(wsUrl);
         
         wsRef.current.onopen = () => {
-          console.log('🔌 Connected to notification service');
         };
         
         wsRef.current.onmessage = (event) => {
@@ -45,7 +44,6 @@ function Navbar() {
         };
         
         wsRef.current.onclose = () => {
-          console.log('WebSocket disconnected');
         };
       } catch (err) {
         console.error('Failed to connect WebSocket:', err);

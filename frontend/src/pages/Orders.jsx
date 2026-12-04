@@ -18,7 +18,7 @@ function Orders() {
   });
   const cancelMutation = useMutation({
     mutationFn: async (orderId) => (await api.patch(`/orders/${orderId}/cancel`)).data,
-    onSuccess: () => { setNotice('Order cancelled and stock restored.'); queryClient.invalidateQueries({ queryKey: ['orders'] }); },
+    onSuccess: () => { setNotice('Order cancelled and stock restored.'); queryClient.invalidateQueries({ queryKey: ['orders'] }); queryClient.invalidateQueries({ queryKey: ['products'] }); queryClient.invalidateQueries({ queryKey: ['product'] }); },
     onError: (err) => setNotice(err.response?.data?.error || 'Could not cancel order.'),
   });
 
@@ -41,8 +41,8 @@ function Orders() {
                 {steps.map((step, index) => <div key={step} className={`progress-step ${order.status !== 'cancelled' && currentStep >= index ? 'complete' : ''}`}><span className="progress-dot">{order.status !== 'cancelled' && currentStep > index ? '✓' : index + 1}</span><span>{step === 'pending' ? 'Placed' : step[0].toUpperCase() + step.slice(1)}</span></div>)}
               </div>
               <div className="order-items">{order.items?.map((item, index) => <div key={item._id || index} className="order-item"><div className="item-info"><h4>{item.product?.name || 'Product'}</h4><p>Qty {item.quantity} × {money(item.price || item.product?.price)}</p></div><strong className="item-price">{money(Number(item.price || item.product?.price || 0) * item.quantity)}</strong></div>)}</div>
-              <div className="order-bottom"><div className="order-breakdown"><div><span>Subtotal</span><strong>{money(subtotal)}</strong></div><div><span>Shipping</span><strong>{shipping === 0 ? 'FREE' : money(shipping)}</strong></div><div className="order-total"><span>Total paid / payable</span><strong>{money(order.totalPrice || subtotal + shipping)}</strong></div></div><div className="order-actions"><button className="invoice-button" onClick={() => invoiceMutation.mutate(order._id)} disabled={invoiceMutation.isPending}>{invoiceMutation.isPending ? 'Preparing…' : '↧ Invoice / Send SMS'}</button>{['pending', 'confirmed'].includes(order.status) && <button className="cancel-order-button" onClick={() => { if (window.confirm('Cancel this order?')) cancelMutation.mutate(order._id); }} disabled={cancelMutation.isPending}>Cancel order</button>}</div></div>
-              <p className="invoice-help">Open the invoice to print or save it as a PDF. If SMS is configured, the secure invoice link is sent to your registered phone.</p>
+              <div className="order-bottom"><div className="order-breakdown"><div><span>Subtotal</span><strong>{money(subtotal)}</strong></div><div><span>Shipping</span><strong>{shipping === 0 ? 'FREE' : money(shipping)}</strong></div><div className="order-total"><span>Total paid / payable</span><strong>{money(order.totalPrice || subtotal + shipping)}</strong></div></div><div className="order-actions"><button className="invoice-button" onClick={() => invoiceMutation.mutate(order._id)} disabled={invoiceMutation.isPending}>{invoiceMutation.isPending ? 'Preparing…' : '↧ Generate invoice'}</button>{['pending', 'confirmed'].includes(order.status) && <button className="cancel-order-button" onClick={() => { if (window.confirm('Cancel this order?')) cancelMutation.mutate(order._id); }} disabled={cancelMutation.isPending}>Cancel order</button>}</div></div>
+              <p className="invoice-help">Open the secure invoice to print or save it as a PDF. SMS delivery is planned as a future enhancement.</p>
             </article>;
           })}
         </div>

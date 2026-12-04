@@ -5,23 +5,19 @@
  * @returns {string} - Full URL to the image
  */
 export const getImageUrl = (imagePath) => {
-  console.log('getImageUrl called with:', imagePath, typeof imagePath);
   
   if (!imagePath) {
-    console.log('getImageUrl: No image path provided');
     return null;
   }
   
   // If already a full URL (Cloudinary or other CDN), return as is
   if (imagePath.startsWith('http://') || imagePath.startsWith('https://')) {
-    console.log('getImageUrl: Full URL, returning as-is:', imagePath);
     return imagePath;
   }
   
   // Check if it's a Cloudinary URL without protocol
   if (imagePath.includes('cloudinary.com') || imagePath.includes('res.cloudinary')) {
     const url = `https://${imagePath}`;
-    console.log('getImageUrl: Cloudinary URL without protocol:', url);
     return url;
   }
   
@@ -35,7 +31,6 @@ export const getImageUrl = (imagePath) => {
   // This handles most cases like /uploads/filename.jpg
   if (!/[^a-zA-Z0-9/_.\-]/.test(normalizedPath)) {
     const url = `${backendUrl}${normalizedPath}`;
-    console.log('getImageUrl: Local path ->', url);
     return url;
   }
   
@@ -51,7 +46,6 @@ export const getImageUrl = (imagePath) => {
   });
   
   const url = `${backendUrl}${encodedParts.join('/')}`;
-  console.log('getImageUrl: Encoded path ->', url);
   return url;
 };
 

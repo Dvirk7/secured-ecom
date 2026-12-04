@@ -40,18 +40,13 @@ export default function ImageUpload({ onImageUpload, onUploadStart, onUploadEnd,
       const formData = new FormData();
       formData.append('image', file);
 
-      console.log('📤 Uploading file:', file.name, file.type, file.size);
-
       const response = await api.post('/upload', formData, {
         headers: {
           'Content-Type': 'multipart/form-data',
         }
       });
 
-      console.log('📥 Upload response:', response.data);
-
       if (response.data.success) {
-        console.log('✅ Image uploaded, path:', response.data.imagePath);
         setPreview(response.data.imagePath); // Update preview with actual URL
         onImageUpload(response.data.imagePath);
       } else {

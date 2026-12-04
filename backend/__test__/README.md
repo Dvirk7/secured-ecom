@@ -102,7 +102,7 @@ Tests use a separate test database: `ecommerce-test`
 ## Prerequisites
 
 1. **MongoDB** must be running locally on port 27017
-2. **Redis** (optional) - tests work without Redis
+2. **Redis** (optional for the test suite) - tests use an isolated in-memory revocation fallback only when `NODE_ENV=test`; production token revocation fails closed if Redis is unavailable
 3. **Node.js** 18+
 4. **Dependencies installed:**
 ```bash

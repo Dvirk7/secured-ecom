@@ -20,8 +20,10 @@ function ProductDetail() {
       const response = await api.get(`/products/${id}`);
       return response.data;
     },
-    staleTime: 0,
-    cacheTime: 0,
+    staleTime: 5000,
+    gcTime: 60000,
+    refetchInterval: 15000,
+    refetchIntervalInBackground: false,
     refetchOnMount: 'always',
     refetchOnWindowFocus: true,
     refetchOnReconnect: true
@@ -37,7 +39,7 @@ function ProductDetail() {
     },
     onSuccess: () => {
       setMessage('Added to cart successfully!');
-      queryClient.invalidateQueries(['cart']);
+      queryClient.invalidateQueries({ queryKey: ['cart'] });
       setTimeout(() => setMessage(''), 3000);
     },
     onError: (error) => {
@@ -47,7 +49,7 @@ function ProductDetail() {
 
   useEffect(() => {
     const handleOrderPlaced = () => {
-      queryClient.invalidateQueries(['product', id]);
+      queryClient.invalidateQueries({ queryKey: ['product', id] });
     };
 
     window.addEventListener('orderPlaced', handleOrderPlaced);
@@ -86,6 +88,7 @@ function ProductDetail() {
           <img
             src={getImageUrl(product.image) || getPlaceholderImage(400, 400)}
             alt={product.name}
+            decoding="async"
             onError={(e) => {
               e.target.src = getPlaceholderImage(400, 400);
             }}

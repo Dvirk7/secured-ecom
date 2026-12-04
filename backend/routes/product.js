@@ -1,24 +1,33 @@
 import express from 'express';
 import Product from '../models/Product.js';
 import { validateProduct, handleValidationErrors } from '../middleware/validation.js';
-import { cacheMiddleware } from '../middleware/cache.js';
 import { cacheUtil } from '../config/redis.js';
 import { authMiddleware } from '../middleware/auth.js';
+import { logSecurityEvent, LOG_LEVEL } from '../middleware/securityLogger.js';
 
 const router = express.Router();
 
-// Get all products (with caching - 5 minutes TTL)
-router.get('/', cacheMiddleware(300), async (req, res) => {
+// Paginated product catalogue. Stock is deliberately read from MongoDB rather
+// than a long-lived Redis cache so a checkout/cancellation is reflected promptly.
+router.get('/', async (req, res) => {
   try {
-    const { category } = req.query;
-    
-    // Build query
+    const page = Math.min(10000, Math.max(1, Number.parseInt(req.query.page, 10) || 1));
+    const limit = Math.min(48, Math.max(1, Number.parseInt(req.query.limit, 10) || 24));
     const query = { isActive: true };
-    if (category) {
-      query.category = new RegExp(category, 'i'); // Case-insensitive category filter
+    if (typeof req.query.category === 'string' && req.query.category.trim()) {
+      const category = req.query.category.trim().slice(0, 60).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      query.category = new RegExp(category, 'i');
     }
-    
-    const products = await Product.find(query).populate('seller', 'name');
+    const [products, total] = await Promise.all([
+      Product.find(query).select('name price description category brand image seller stock isActive createdAt')
+        .populate('seller', 'name').sort({ createdAt: -1, _id: -1 })
+        .skip((page - 1) * limit).limit(limit).lean(),
+      Product.countDocuments(query),
+    ]);
+    res.set('X-Total-Count', String(total));
+    res.set('X-Page', String(page));
+    res.set('X-Page-Size', String(limit));
+    res.set('X-Total-Pages', String(Math.ceil(total / limit)));
     res.json(products);
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch products' });
@@ -51,9 +60,9 @@ const optionalAuth = async (req, res, next) => {
 };
 
 // Get product by ID (with caching - 10 minutes TTL) + Track recently viewed
-router.get('/:id', optionalAuth, cacheMiddleware(600), async (req, res) => {
+router.get('/:id', optionalAuth, async (req, res) => {
   try {
-    const product = await Product.findById(req.params.id).populate('seller', 'name email');
+    const product = await Product.findById(req.params.id).populate('seller', 'name');
     if (!product || !product.isActive) {
       return res.status(404).json({ error: 'Product not found' });
     }
@@ -78,14 +87,9 @@ router.get('/:id', optionalAuth, cacheMiddleware(600), async (req, res) => {
 
 // Create a new product (API endpoint for sellers) - protected
 router.post('/', authMiddleware, validateProduct, handleValidationErrors, async (req, res) => {
-  console.log('=== POST /products endpoint hit ===');
-  console.log('User role:', req.userRole);
-  console.log('User ID:', req.user?._id);
-  console.log('Request body:', req.body);
   
   try {
     if (req.userRole !== 'seller') {
-      console.error('Access denied - user role is:', req.userRole);
       return res.status(403).json({ error: 'Access denied. Only sellers can add products.' });
     }
     
@@ -106,21 +110,15 @@ router.post('/', authMiddleware, validateProduct, handleValidationErrors, async 
       seller: req.user._id,
     });
     
-    console.log('Attempting to save product...');
     await product.save();
-    console.log('✅ Product saved successfully:', product._id);
+    logSecurityEvent({ event: 'SELLER_PRODUCT_CREATED', level: LOG_LEVEL.INFO, req, userId: req.user._id.toString(), role: 'seller', message: 'Seller created a product', meta: { productId: product._id.toString() } });
     
-    // Invalidate cache asynchronously (don't block response)
-    setTimeout(() => {
-      cacheUtil.delPattern('cache:/api/products*').catch(() => {});
-      cacheUtil.delPattern('search:*').catch(() => {});
-    }, 0);
+    await Promise.all([cacheUtil.delPattern('cache:/api/products*'), cacheUtil.delPattern('search:*')]);
     
     res.status(201).json({ message: 'Product added successfully', product });
   } catch (err) {
-    console.error('❌ Add product error:', err.message);
-    console.error('Error stack:', err.stack);
-    res.status(500).json({ error: 'Failed to add product', details: err.message });
+    console.error('Add product failed:', err.message);
+    res.status(500).json({ error: 'Failed to add product' });
   }
 });
 
@@ -146,18 +144,36 @@ router.put('/:id', authMiddleware, validateProduct, handleValidationErrors, asyn
     product.image = image || product.image;
 
     await product.save();
-    // Invalidate cache asynchronously (don't block response)
-    cacheUtil.delPattern('cache:/api/products*').catch(err => console.error('Cache invalidation error:', err));
-    cacheUtil.delPattern('cache:/products*').catch(err => console.error('Cache invalidation error:', err));
-    cacheUtil.delPattern('search:*').catch(err => console.error('Cache invalidation error:', err));
-    // Invalidate all possible cache keys for this product detail (with or without /api and with any query params)
-    cacheUtil.delPattern(`cache:/products/${product._id}*`).catch(() => {});
-    cacheUtil.delPattern(`cache:/api/products/${product._id}*`).catch(() => {});
-    
+    await Promise.all([
+      cacheUtil.delPattern('cache:/api/products*'),
+      cacheUtil.delPattern('cache:/products*'),
+      cacheUtil.delPattern('search:*'),
+    ]);
+    logSecurityEvent({ event: 'SELLER_PRODUCT_UPDATED', level: LOG_LEVEL.INFO, req, userId: req.user._id.toString(), role: 'seller', message: 'Seller updated a product', meta: { productId: product._id.toString() } });
     res.json({ message: 'Product updated successfully', product });
   } catch (err) {
     console.error('Update product error:', err.message);
-    res.status(500).json({ error: 'Failed to update product', details: err.message });
+    res.status(500).json({ error: 'Failed to update product' });
+  }
+});
+
+
+
+// Seller-only soft delete preserves product references in historical orders.
+router.delete('/:id', authMiddleware, async (req, res) => {
+  try {
+    if (req.userRole !== 'seller') return res.status(403).json({ error: 'Only sellers can remove products.' });
+    const product = await Product.findById(req.params.id);
+    if (!product) return res.status(404).json({ error: 'Product not found.' });
+    if (String(product.seller) !== String(req.user._id)) return res.status(403).json({ error: 'You can remove only your own products.' });
+    product.isActive = false;
+    await product.save();
+    await Promise.all([cacheUtil.delPattern('cache:/api/products*'), cacheUtil.delPattern('search:*')]);
+    logSecurityEvent({ event: 'SELLER_PRODUCT_ARCHIVED', level: LOG_LEVEL.INFO, req, userId: req.user._id.toString(), role: 'seller', message: 'Seller removed a product from the active catalogue', meta: { productId: product._id.toString() } });
+    res.json({ message: 'Product removed from the catalogue.' });
+  } catch (err) {
+    console.error('Product archive failed:', err.message);
+    res.status(500).json({ error: 'Failed to remove product.' });
   }
 });
 

@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { useQuery, useMutation } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../api/axios';
 import ImageUpload from '../components/ImageUpload';
 import './Seller.css';
@@ -8,6 +8,7 @@ import './Seller.css';
 function EditProduct() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [formData, setFormData] = useState({
     name: '',
     price: '',
@@ -31,10 +32,10 @@ function EditProduct() {
     if (product) {
       setFormData({
         name: product.name || '',
-        price: product.price || '',
+        price: product.price ?? '',
         description: product.description || '',
         category: product.category || '',
-        stock: product.stock || '',
+        stock: product.stock ?? '',
         image: product.image || ''
       });
     }
@@ -42,22 +43,37 @@ function EditProduct() {
 
   const updateProductMutation = useMutation({
     mutationFn: async (data) => {
-      console.log('Updating product:', id, data);
       const response = await api.put(`/products/${id}`, data);
       return response.data;
     },
-    onSuccess: (data) => {
-      console.log('Product updated successfully:', data);
+    onSuccess: () => {
       alert('✅ Product updated successfully!');
       navigate('/seller/dashboard');
     },
     onError: (error) => {
-      console.error('Update product error:', error);
+      console.error('Update product failed:', error.message);
       const errorMsg = error.response?.data?.error || error.response?.data?.details || error.message || 'Failed to update product';
       setError(errorMsg);
       alert('❌ ' + errorMsg);
     }
   });
+
+  const deleteProductMutation = useMutation({
+    mutationFn: async () => (await api.delete(`/products/${id}`)).data,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['seller-products'] });
+      queryClient.invalidateQueries({ queryKey: ['products'] });
+      alert('Product removed from the catalogue.');
+      navigate('/seller/dashboard');
+    },
+    onError: (err) => setError(err.response?.data?.error || 'Failed to remove product.'),
+  });
+
+  const handleDelete = () => {
+    if (window.confirm('Remove this product from the active catalogue? Existing order history will be preserved.')) {
+      deleteProductMutation.mutate();
+    }
+  };
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -160,8 +176,7 @@ function EditProduct() {
             <ImageUpload 
               initialImage={formData.image}
               onImageUpload={(imagePath) => {
-                console.log('Image uploaded, path:', imagePath);
-                setFormData({ ...formData, image: imagePath });
+setFormData({ ...formData, image: imagePath });
               }}
               onUploadStart={() => setImageUploading(true)}
               onUploadEnd={() => setImageUploading(false)}
@@ -181,10 +196,13 @@ function EditProduct() {
             >
               Cancel
             </button>
+            <button type="button" className="btn btn-danger" onClick={handleDelete} disabled={deleteProductMutation.isPending || updateProductMutation.isPending}>
+              {deleteProductMutation.isPending ? 'Removing…' : 'Remove Product'}
+            </button>
             <button
               type="submit"
               className="btn btn-primary"
-              disabled={updateProductMutation.isPending || imageUploading}
+              disabled={updateProductMutation.isPending || imageUploading || deleteProductMutation.isPending}
             >
               {imageUploading ? 'Uploading Image...' : updateProductMutation.isPending ? 'Updating...' : 'Update Product'}
             </button>

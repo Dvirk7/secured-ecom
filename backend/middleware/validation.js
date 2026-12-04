@@ -68,11 +68,10 @@ export const validateUser = [
     .matches(/^[0-9]+$/)
     .withMessage('Phone number must contain only digits'),
   body('address')
-    .optional()
     .trim()
     .escape()
-    .isLength({ max: 300 })
-    .withMessage('Address must be under 300 characters'),
+    .isLength({ min: 1, max: 300 })
+    .withMessage('Address is required and must be under 300 characters'),
   strongPassword,
 ];
 

@@ -11,10 +11,19 @@ function AdminSecurity() {
   const [summary, setSummary] = useState(null);
   const [events, setEvents] = useState([]);
   const [topIps, setTopIps] = useState([]);
+  const [blocklist, setBlocklist] = useState([]);
+  const [health, setHealth] = useState(null);
   const [level, setLevel] = useState('ALL');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [lastUpdated, setLastUpdated] = useState(null);
+  const [ip, setIp] = useState('');
+  const [reason, setReason] = useState('');
+  const [durationHours, setDurationHours] = useState('');
+  const [actionMessage, setActionMessage] = useState('');
+  const [savingIp, setSavingIp] = useState(false);
+
+  const authHeaders = { Authorization: `Bearer ${token}` };
 
   const loadData = useCallback(async () => {
     if (!token || user?.role !== 'admin') {
@@ -23,16 +32,23 @@ function AdminSecurity() {
     }
     try {
       setError('');
-      const headers = { Authorization: `Bearer ${token}` };
-      const [summaryResponse, eventsResponse] = await Promise.all([
-        fetch(`${API_URL}/admin/security/summary`, { headers }),
-        fetch(`${API_URL}/admin/security/events?limit=100${level !== 'ALL' ? `&level=${level}` : ''}`, { headers }),
+      const [summaryResponse, eventsResponse, blockResponse, healthResponse] = await Promise.all([
+        fetch(`${API_URL}/admin/security/summary`, { headers: authHeaders }),
+        fetch(`${API_URL}/admin/security/events?limit=100${level !== 'ALL' ? `&level=${level}` : ''}`, { headers: authHeaders }),
+        fetch(`${API_URL}/admin/security/blocklist`, { headers: authHeaders }),
+        fetch(`${API_URL}/admin/security/health`, { headers: authHeaders }),
       ]);
-      const [summaryData, eventsData] = await Promise.all([summaryResponse.json(), eventsResponse.json()]);
-      if (!summaryResponse.ok || !eventsResponse.ok) throw new Error(summaryData.error || eventsData.error || 'Unable to load security data');
+      const [summaryData, eventsData, blockData, healthData] = await Promise.all([
+        summaryResponse.json(), eventsResponse.json(), blockResponse.json(), healthResponse.json(),
+      ]);
+      if (!summaryResponse.ok || !eventsResponse.ok || !blockResponse.ok || !healthResponse.ok) {
+        throw new Error(summaryData.error || eventsData.error || blockData.error || healthData.error || 'Unable to load security data');
+      }
       setSummary(summaryData.summary);
       setTopIps(summaryData.topIps || []);
       setEvents(eventsData.events || []);
+      setBlocklist(blockData.entries || []);
+      setHealth(healthData);
       setLastUpdated(new Date());
     } catch (err) {
       setError(err.message || 'Unable to load security data');
@@ -47,26 +63,83 @@ function AdminSecurity() {
     return () => window.clearInterval(timer);
   }, [loadData]);
 
+  const addBlockedIp = async (event) => {
+    event.preventDefault();
+    setSavingIp(true);
+    setActionMessage('');
+    try {
+      const response = await fetch(`${API_URL}/admin/security/blocklist`, {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ip, reason, durationHours: durationHours ? Number(durationHours) : undefined }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Unable to add IP');
+      setIp(''); setReason(''); setDurationHours('');
+      setActionMessage('IP added to the internal blocklist.');
+      await loadData();
+    } catch (err) {
+      setActionMessage(err.message);
+    } finally {
+      setSavingIp(false);
+    }
+  };
+
+  const removeBlockedIp = async (entry) => {
+    if (!window.confirm(`Remove ${entry.ip} from the blocklist?`)) return;
+    try {
+      const response = await fetch(`${API_URL}/admin/security/blocklist/${entry._id}`, { method: 'DELETE', headers: authHeaders });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Unable to remove IP');
+      setActionMessage(`${entry.ip} removed from the blocklist.`);
+      await loadData();
+    } catch (err) {
+      setActionMessage(err.message);
+    }
+  };
+
+  const exportCsv = async () => {
+    try {
+      const response = await fetch(`${API_URL}/admin/security/report.csv`, { headers: authHeaders });
+      if (!response.ok) {
+        const data = await response.json();
+        throw new Error(data.error || 'CSV export failed');
+      }
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url; anchor.download = 'securecommerce-security-report.csv';
+      document.body.appendChild(anchor); anchor.click(); anchor.remove();
+      window.URL.revokeObjectURL(url);
+      setActionMessage('Security CSV report exported.');
+    } catch (err) {
+      setActionMessage(err.message);
+    }
+  };
+
   return (
     <section className="security-page">
       <div className="security-header">
         <div>
           <p className="security-eyebrow">SECURECOMMERCE / DEFENCE CENTRE</p>
           <h1>Application Security Centre</h1>
-          <p className="security-subtitle">Security-event visibility, detection signals and audit investigation.</p>
+          <p className="security-subtitle">Security-event visibility, detection signals, audit investigation and operational controls.</p>
         </div>
-        <div className="security-header-actions">
+        <div className="security-header-actions no-print">
           <Link className="security-back" to="/admin/dashboard">← Admin dashboard</Link>
-          <button className="security-refresh" onClick={loadData}>Refresh events</button>
+          <button className="security-refresh" onClick={loadData}>Refresh</button>
+          <button className="security-export" onClick={exportCsv}>Export CSV</button>
+          <button className="security-export" onClick={() => window.print()}>Export PDF</button>
         </div>
       </div>
 
       <div className="security-status-line">
-        <span className="live-dot" /> Monitoring active · refreshes every 15 seconds
+        <span className={`live-dot ${health?.status === 'degraded' ? 'degraded' : ''}`} />
+        Monitoring {health?.status || 'checking'} · auto-refreshes every 15 seconds
         {lastUpdated && <span>Last updated {lastUpdated.toLocaleTimeString()}</span>}
       </div>
-
       {error && <div className="security-error">{error}</div>}
+      {actionMessage && <div className="security-action-message" role="status">{actionMessage}<button onClick={() => setActionMessage('')}>×</button></div>}
       {loading && <p className="security-loading">Loading security telemetry…</p>}
 
       <div className="security-metrics">
@@ -76,6 +149,16 @@ function AdminSecurity() {
         <article className="security-metric"><span>Failed logins · 24h</span><strong>{summary?.failedLogins24h ?? '—'}</strong><small>Authentication failures</small></article>
         <article className="security-metric metric-critical"><span>Brute-force blocks · 24h</span><strong>{summary?.blocked24h ?? '—'}</strong><small>Existing lockout control triggered</small></article>
       </div>
+
+      <section className="security-panel health-panel">
+        <div className="security-panel-heading"><div><h2>System health & monitoring services</h2><p>Current process and dependency status</p></div><span className={`health-state ${health?.status || 'unknown'}`}>{health?.status || 'checking'}</span></div>
+        <div className="health-grid">
+          {Object.entries(health?.services || { api: 'checking', mongodb: 'checking', redis: 'checking', securityEventPersistence: 'checking', ipBlocklist: 'checking' }).map(([name, status]) => (
+            <div className="health-item" key={name}><span>{name.replace(/([A-Z])/g, ' $1')}</span><strong className={status === 'connected' || status === 'running' || status === 'available' ? 'healthy' : 'unhealthy'}>{status}</strong></div>
+          ))}
+        </div>
+        {health?.runtime && <p className="runtime-note">Uptime {Math.floor(health.runtime.uptimeSeconds / 60)} min · Node {health.runtime.node} · Memory {health.runtime.memoryMb} MB</p>}
+      </section>
 
       <div className="security-content-grid">
         <section className="security-panel">
@@ -98,21 +181,37 @@ function AdminSecurity() {
                     <td>{event.message || event.path || '—'}{event.meta?.detectionRule && <small className="security-event-rule">Rule: {event.meta.detectionRule}</small>}</td>
                   </tr>
                 ))}
-                {!loading && events.length === 0 && <tr><td colSpan="5" className="security-empty">No events match this filter yet. Generate a login or access event to populate the timeline.</td></tr>}
+                {!loading && events.length === 0 && <tr><td colSpan="5" className="security-empty">No events match this filter yet.</td></tr>}
               </tbody>
             </table>
           </div>
         </section>
 
         <aside className="security-panel security-ip-panel">
-          <h2>Top source IPs</h2><p>Event volume over the last 24 hours</p>
+          <h2>IP reputation signals</h2><p>Rule-based score from recent authentication, rate-limit and access-denied events. Signals require analyst review.</p>
           {topIps.length ? topIps.map((item) => (
-            <div className="ip-row" key={item.ip}><div><strong>{item.ip}</strong><small>{item.critical} critical events</small></div><b>{item.events}</b></div>
+            <div className="ip-row" key={item.ip}><div><strong>{item.ip}</strong><small>{item.critical} critical · {item.failedLogins} failed logins</small></div><b className={`risk-${item.reputation}`}>{item.riskScore}/100</b></div>
           )) : <div className="security-empty">No source IP activity recorded yet.</div>}
-          <div className="detection-note"><strong>Detection rule: AUTH_FAILURE_BURST</strong><p>Five or more failed authentication attempts from one IP within ten minutes create a critical suspicious-activity alert. The existing Redis brute-force lockout remains the enforcement control.</p></div>
+          <div className="detection-note"><strong>Detection signals</strong><p>Repeated login failures, successful login after failures, rapid source-IP changes, brute-force blocks and API rate-limit events are correlated for investigation.</p></div>
         </aside>
       </div>
-      <p className="security-footnote">This is an application-level, rule-based monitoring module. It records security events in MongoDB and the local audit log; it is not a replacement for a network SIEM.</p>
+
+      <section className="security-panel blocklist-panel">
+        <div className="security-panel-heading"><div><h2>Internal IP blocklist</h2><p>Exact IPv4/IPv6 addresses blocked at the API edge. Entries are not a public reputation feed.</p></div></div>
+        <form className="blocklist-form no-print" onSubmit={addBlockedIp}>
+          <label>IP address<input value={ip} onChange={(event) => setIp(event.target.value)} placeholder="203.0.113.10" required /></label>
+          <label>Reason<input value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Repeated abusive requests" maxLength={240} required /></label>
+          <label>Expiry (hours)<input type="number" min="1" max="8760" value={durationHours} onChange={(event) => setDurationHours(event.target.value)} placeholder="Never" /></label>
+          <button type="submit" disabled={savingIp}>{savingIp ? 'Adding…' : 'Block IP'}</button>
+        </form>
+        <div className="security-table-wrap">
+          <table className="security-table blocklist-table"><thead><tr><th>IP address</th><th>Reason</th><th>Added</th><th>Expires</th><th className="no-print">Action</th></tr></thead>
+            <tbody>{blocklist.map((entry) => <tr key={entry._id}><td><code>{entry.ip}</code></td><td>{entry.reason}</td><td>{new Date(entry.createdAt).toLocaleString()}</td><td>{entry.expiresAt ? new Date(entry.expiresAt).toLocaleString() : 'Never'}</td><td className="no-print"><button className="unblock-button" onClick={() => removeBlockedIp(entry)}>Unblock</button></td></tr>)}
+              {!blocklist.length && <tr><td colSpan="5" className="security-empty">No active IP blocks.</td></tr>}</tbody>
+          </table>
+        </div>
+      </section>
+      <p className="security-footnote">This is an application-level, rule-based monitoring module. Risk scores are signals, not proof of malicious activity; blocklist decisions remain administrator-controlled. It is not a replacement for a network SIEM.</p>
     </section>
   );
 }

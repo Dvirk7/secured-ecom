@@ -14,6 +14,8 @@ describe('Login Tests', () => {
     const testDbUri = process.env.MONGODB_TEST_URI || 'mongodb://localhost:27017/ecommerce-test';
     if (mongoose.connection.readyState === 0) {
       await mongoose.connect(testDbUri);
+    } else if (mongoose.connection.readyState === 2) {
+      await mongoose.connection.asPromise();
     }
   });
 
@@ -26,7 +28,7 @@ describe('Login Tests', () => {
     testUser = new User({
       name: 'Test User',
       phone: '9876543210',
-      password: 'testpass123',
+      password: 'UnitTest-Only-Strong-Password-2026',
       address: '123 Test Street'
     });
     await testUser.save();
@@ -35,7 +37,7 @@ describe('Login Tests', () => {
     testSeller = new Seller({
       name: 'Test Seller',
       email: 'testseller@example.com',
-      password: 'sellerpass123'
+      password: 'Seller-UnitTest-Only-Strong-Password-2026'
     });
     await testSeller.save();
   });
@@ -51,7 +53,7 @@ describe('Login Tests', () => {
     test('should login user successfully with valid credentials', async () => {
       const loginData = {
         phone: '9876543210',
-        password: 'testpass123'
+        password: 'UnitTest-Only-Strong-Password-2026'
       };
 
       const response = await request(app)
@@ -85,7 +87,7 @@ describe('Login Tests', () => {
     test('should not login with non-existent phone number', async () => {
       const loginData = {
         phone: '1111111111',
-        password: 'testpass123'
+        password: 'UnitTest-Only-Strong-Password-2026'
       };
 
       const response = await request(app)
@@ -99,7 +101,7 @@ describe('Login Tests', () => {
 
     test('should not login with missing phone number', async () => {
       const loginData = {
-        password: 'testpass123'
+        password: 'UnitTest-Only-Strong-Password-2026'
       };
 
       const response = await request(app)
@@ -140,7 +142,7 @@ describe('Login Tests', () => {
     test('should return valid JWT token on successful login', async () => {
       const loginData = {
         phone: '9876543210',
-        password: 'testpass123'
+        password: 'UnitTest-Only-Strong-Password-2026'
       };
 
       const response = await request(app)
@@ -159,7 +161,7 @@ describe('Login Tests', () => {
     test('should login seller successfully with valid credentials', async () => {
       const loginData = {
         email: 'testseller@example.com',
-        password: 'sellerpass123'
+        password: 'Seller-UnitTest-Only-Strong-Password-2026'
       };
 
       const response = await request(app)
@@ -193,7 +195,7 @@ describe('Login Tests', () => {
     test('should not login seller with non-existent email', async () => {
       const loginData = {
         email: 'nonexistent@example.com',
-        password: 'sellerpass123'
+        password: 'Seller-UnitTest-Only-Strong-Password-2026'
       };
 
       const response = await request(app)
@@ -234,7 +236,7 @@ describe('Login Tests', () => {
     test('should return valid JWT token on successful seller login', async () => {
       const loginData = {
         email: 'testseller@example.com',
-        password: 'sellerpass123'
+        password: 'Seller-UnitTest-Only-Strong-Password-2026'
       };
 
       const response = await request(app)
@@ -253,7 +255,7 @@ describe('Login Tests', () => {
       // First login to get token
       const loginResponse = await request(app)
         .post('/api/auth/login')
-        .send({ phone: '9876543210', password: 'testpass123' });
+        .send({ phone: '9876543210', password: 'UnitTest-Only-Strong-Password-2026' });
 
       const token = loginResponse.body.token;
 
@@ -289,7 +291,7 @@ describe('Login Tests', () => {
       // First login as seller to get token
       const loginResponse = await request(app)
         .post('/api/auth/seller/login')
-        .send({ email: 'testseller@example.com', password: 'sellerpass123' });
+        .send({ email: 'testseller@example.com', password: 'Seller-UnitTest-Only-Strong-Password-2026' });
 
       const token = loginResponse.body.token;
 

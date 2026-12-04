@@ -7,6 +7,7 @@ import mongoose from 'mongoose';
 // Setup environment variables for testing
 process.env.NODE_ENV = 'test';
 process.env.JWT_SECRET = 'test-secret-key-for-testing';
+process.env.MONGODB_URI = process.env.MONGODB_TEST_URI || 'mongodb://127.0.0.1:27017/ecommerce-test';
 
 // Suppress console warnings during tests (optional)
 const originalWarn = console.warn;

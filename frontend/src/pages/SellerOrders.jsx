@@ -19,7 +19,7 @@ function SellerOrders() {
       return response.data;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries(['seller-orders']);
+      queryClient.invalidateQueries({ queryKey: ['seller-orders'] });
       alert('✅ Order status updated successfully!');
     },
     onError: (error) => {

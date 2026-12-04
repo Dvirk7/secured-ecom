@@ -32,14 +32,15 @@ import adminRoutes from './routes/admin.js';
 import communityRoutes from './routes/community.js';
 
 // Database & Redis Configuration
-import { connectDB, isConnected, getConnectionStatus } from './config/database.js';
+import { connectDB, isConnected } from './config/database.js';
 import redisClient from './config/redis.js';
 
 // WebSocket Configuration
 import { initializeWebSocket } from './websocket/handler.js';
 
 // Security Middleware
-import { requestIdMiddleware, httpAuditLogger } from './middleware/securityLogger.js';
+import { requestIdMiddleware, httpAuditLogger, logSecurityEvent, LOG_LEVEL, SECURITY_EVENT } from './middleware/securityLogger.js';
+import { ipBlocklistMiddleware } from './middleware/ipBlocklist.js';
 import { mongoSanitize } from './middleware/validation.js';
 
 dotenv.config();
@@ -59,10 +60,17 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
+// Set TRUST_PROXY_HOPS to the exact number of trusted reverse proxies used by the host.
+if (process.env.TRUST_PROXY_HOPS) {
+  const proxyHops = Number(process.env.TRUST_PROXY_HOPS);
+  if (!Number.isInteger(proxyHops) || proxyHops < 1 || proxyHops > 5) throw new Error('TRUST_PROXY_HOPS must be an integer from 1 to 5.');
+  app.set('trust proxy', proxyHops);
+}
 const PORT = process.env.PORT || 5000;
 
 // ── 1. Request ID — attach before anything else for audit correlation ─────────
 app.use(requestIdMiddleware);
+app.use(ipBlocklistMiddleware);
 
 // ── 2. Security Headers via Helmet ────────────────────────────────────────────
 // Why: Helmet sets ~14 HTTP headers that defend against clickjacking, MIME
@@ -99,6 +107,7 @@ app.use(cors({
   credentials: false,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+  exposedHeaders: ['X-Total-Count', 'X-Page', 'X-Page-Size', 'X-Total-Pages'],
 }));
 
 // ── 4. Body Parsing — 10kb limit to reduce DoS surface ───────────────────────
@@ -124,6 +133,10 @@ const apiLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: 'Too many requests, please try again later' },
   keyGenerator: (req) => req.ip,
+  handler: (req, res) => {
+    logSecurityEvent({ event: SECURITY_EVENT.RATE_LIMIT_HIT, level: LOG_LEVEL.WARN, req, message: 'General API rate limit exceeded', meta: { limit: 100, windowMinutes: 15 } });
+    res.status(429).json({ error: 'Too many requests, please try again later' });
+  },
 });
 
 // Stricter limiter for auth endpoints — 20 requests per 15 minutes
@@ -136,6 +149,10 @@ const authLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: 'Too many authentication requests, please try again later' },
   keyGenerator: (req) => req.ip,
+  handler: (req, res) => {
+    logSecurityEvent({ event: SECURITY_EVENT.RATE_LIMIT_HIT, level: LOG_LEVEL.WARN, req, message: 'Authentication API rate limit exceeded', meta: { limit: 20, windowMinutes: 15 } });
+    res.status(429).json({ error: 'Too many authentication requests, please try again later' });
+  },
 });
 
 app.use('/api', apiLimiter);
@@ -155,22 +172,31 @@ if (!fs.existsSync(uploadsDir)) {
 }
 
 // ── 9. Database Connection ────────────────────────────────────────────────────
-connectDB()
-  .then(() => console.log('✅ Database connection initialized'))
-  .catch(err => {
-    console.error('❌ MongoDB connection error:', err);
-    process.exit(1);
-  });
+// Keep the HTTP process alive during a temporary MongoDB outage so the health
+// endpoint and static frontend can report degraded status. Retry with backoff.
+let dbRetryDelayMs = 5000;
+async function connectWithRetry() {
+  try {
+    await connectDB();
+    dbRetryDelayMs = 5000;
+    console.log('MongoDB connection initialized');
+  } catch (error) {
+    console.error('MongoDB is unavailable; retrying connection:', error.message);
+    const delay = dbRetryDelayMs;
+    dbRetryDelayMs = Math.min(dbRetryDelayMs * 2, 30000);
+    const retryTimer = setTimeout(connectWithRetry, delay);
+    retryTimer.unref?.();
+  }
+}
+if (process.env.NODE_ENV !== 'test') connectWithRetry();
 
 // ── 10. Health Check ──────────────────────────────────────────────────────────
 // Note: health endpoint does NOT leak stack traces or internal details
 const healthCheck = (req, res) => {
-  res.json({
-    status: 'ok',
+  const healthy = isConnected() && redisClient.isReady;
+  res.status(healthy ? 200 : 503).json({
+    status: healthy ? 'ok' : 'degraded',
     timestamp: new Date().toISOString(),
-    mongodb: isConnected() ? 'connected' : getConnectionStatus(),
-    redis: redisClient.isReady ? 'connected' : 'disconnected',
-    environment: process.env.NODE_ENV || 'development',
   });
 };
 

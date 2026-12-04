@@ -178,7 +178,8 @@ router.post('/seller/login', sellerLoginProtection, validateSellerLogin, handleV
 // Logout — blacklists the JWT so it cannot be reused even within its expiry window
 router.post('/logout', authMiddleware, async (req, res) => {
   try {
-    await blacklistToken(req.token);
+    const revoked = await blacklistToken(req.token);
+    if (!revoked) return res.status(503).json({ error: 'Session revocation is temporarily unavailable. Please retry logout.' });
     logSecurityEvent({ event: SECURITY_EVENT.LOGOUT, level: LOG_LEVEL.INFO, req,
       userId: req.user?._id?.toString(), role: req.userRole, message: 'User logged out, token revoked' });
     res.json({ message: 'Logged out successfully.' });

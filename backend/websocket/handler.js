@@ -29,7 +29,7 @@ export const initializeWebSocket = (server) => {
       const clientId = `${decoded.role}_${decoded.id}`;
       clients.set(clientId, ws);
       
-      console.log(`✅ WebSocket client connected: ${decoded.role} - ${decoded.id}`);
+      console.log('WebSocket client connected');
       
       // Send welcome message
       ws.send(JSON.stringify({
@@ -87,7 +87,7 @@ const handleClientMessage = (ws, clientId, data) => {
       
     case 'subscribe':
       // Client can subscribe to specific channels
-      console.log(`Client ${clientId} subscribed to: ${data.channel}`);
+      console.log('WebSocket client subscribed to a channel');
       ws.send(JSON.stringify({
         type: 'subscribed',
         channel: data.channel

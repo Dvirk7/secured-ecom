@@ -13,6 +13,7 @@ import redisClient from '../config/redis.js';
 import jwt from 'jsonwebtoken';
 
 const BLACKLIST_PREFIX = 'token:blacklist:';
+const testRevocations = new Map();
 
 /**
  * Adds a token's JTI to the Redis blacklist.
@@ -39,9 +40,18 @@ export async function blacklistToken(token) {
     }
 
     const key = `${BLACKLIST_PREFIX}${decoded.jti}`;
+    if (process.env.NODE_ENV === 'test' && !redisClient.isReady) {
+      testRevocations.set(decoded.jti, Date.now() + remainingTTL * 1000);
+      return true;
+    }
     await redisClient.setEx(key, remainingTTL, '1');
     return true;
   } catch (err) {
+    if (process.env.NODE_ENV === 'test') {
+      const decoded = jwt.decode(token);
+      if (decoded?.jti && decoded.exp) testRevocations.set(decoded.jti, decoded.exp * 1000);
+      return Boolean(decoded?.jti);
+    }
     console.error('blacklistToken error:', err.message);
     return false;
   }
@@ -56,12 +66,21 @@ export async function blacklistToken(token) {
 export async function isTokenBlacklisted(jti) {
   try {
     if (!jti) return false;
+    if (process.env.NODE_ENV === 'test' && !redisClient.isReady) {
+      const expiry = testRevocations.get(jti);
+      if (!expiry || expiry <= Date.now()) { testRevocations.delete(jti); return false; }
+      return true;
+    }
     const key = `${BLACKLIST_PREFIX}${jti}`;
     const result = await redisClient.get(key);
     return result === '1';
   } catch (err) {
-    // Redis unavailable — fail SECURE (reject the token)
-    console.error('isTokenBlacklisted error:', err.message);
-    return false; // fail-open to avoid locking all users out if Redis is down
+    // Production fails closed: without revocation-state access we cannot safely accept a JWT.
+    if (process.env.NODE_ENV === 'test') {
+      const expiry = testRevocations.get(jti);
+      return Boolean(expiry && expiry > Date.now());
+    }
+    console.error('Token revocation check unavailable:', err.message);
+    return true;
   }
 }

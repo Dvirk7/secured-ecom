@@ -53,7 +53,7 @@ function Cart() {
             <div className="cart-list-heading"><strong>Your items</strong><span>{itemCount} item{itemCount === 1 ? '' : 's'}</span></div>
             {cart.items.map((item) => (
               <article key={item._id} className="cart-item">
-                <img src={getImageUrl(item.product?.image) || getPlaceholderImage(160, 160)} alt={item.product?.name || 'Product'} onError={(e) => { e.currentTarget.src = getPlaceholderImage(160, 160); }} />
+                <img src={getImageUrl(item.product?.image) || getPlaceholderImage(160, 160)} alt={item.product?.name || 'Product'} loading="lazy" decoding="async" onError={(e) => { e.currentTarget.src = getPlaceholderImage(160, 160); }} />
                 <div className="item-details"><span className="item-category">{item.product?.category || 'PRODUCT'}</span><h3>{item.product?.name || 'Unavailable product'}</h3><p className="item-price">{money(item.product?.price)} <span>each</span></p><p className="item-quantity">Quantity: {item.quantity}</p></div>
                 <div className="item-actions"><strong className="item-total">{money((item.product?.price || 0) * item.quantity)}</strong><button onClick={() => removeFromCartMutation.mutate(item.product._id)} className="btn-remove" disabled={removeFromCartMutation.isPending}>Remove</button></div>
               </article>

@@ -34,12 +34,10 @@ function SellerCommunity() {
     const ws = new WebSocket(`${WS_URL}?token=${token}`);
 
     ws.onopen = () => {
-      console.log('WebSocket connected');
       setWsConnected(true);
     };
 
     ws.onclose = () => {
-      console.log('WebSocket disconnected');
       setWsConnected(false);
     };
 

@@ -30,7 +30,6 @@ function BuyerCommunity() {
     const websocket = new WebSocket(`${WS_URL}?token=${token}`);
 
     websocket.onopen = () => {
-      console.log('WebSocket connected');
       setWsConnected(true);
     };
 
@@ -47,7 +46,6 @@ function BuyerCommunity() {
     };
 
     websocket.onclose = () => {
-      console.log('WebSocket disconnected');
       setWsConnected(false);
     };
 

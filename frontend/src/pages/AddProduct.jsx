@@ -20,23 +20,15 @@ function AddProduct() {
 
   const addProductMutation = useMutation({
     mutationFn: async (data) => {
-      console.log('Adding product:', data);
-      console.log('Token exists:', !!localStorage.getItem('token'));
-      console.log('Token value:', localStorage.getItem('token'));
-      console.log('API base URL:', api.defaults.baseURL);
       const response = await api.post('/products', data);
       return response.data;
     },
-    onSuccess: (data) => {
-      console.log('Product added successfully:', data);
+    onSuccess: () => {
       alert('✅ Product added successfully!');
       navigate('/seller/dashboard');
     },
     onError: (error) => {
-      console.error('Add product error:', error);
-      console.error('Error response:', error.response);
-      console.error('Error status:', error.response?.status);
-      console.error('Error data:', error.response?.data);
+      console.error('Add product failed:', error.message);
       
       let errorMsg = 'Failed to add product';
       
@@ -168,7 +160,6 @@ function AddProduct() {
             <label htmlFor="image">Product Image</label>
             <ImageUpload 
               onImageUpload={(imagePath) => {
-                console.log('Image uploaded, path:', imagePath);
                 setFormData({ ...formData, image: imagePath });
               }}
               onUploadStart={() => setImageUploading(true)}

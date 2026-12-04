@@ -74,6 +74,8 @@ function Home() {
                     <img
                       src={getImageUrl(product.image) || getPlaceholderImage(200, 200)}
                       alt={product.name}
+                      loading="lazy"
+                      decoding="async"
                       onError={(e) => {
                         e.target.src = getPlaceholderImage(200, 200);
                       }}

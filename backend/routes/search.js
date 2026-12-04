@@ -34,63 +34,42 @@ const optionalAuth = async (req, res, next) => {
  * GET /api/search?q=searchterm
  */
 router.get('/', optionalAuth, async (req, res) => {
-    try {
-        const { q } = req.query;
-        
-        if (!q || q.trim() === '') {
-            return res.status(400).json({ error: 'Search query is required' });
-        }
-
-        const searchQuery = q.trim().toLowerCase();
-        const cacheKey = `search:${searchQuery}`;
-        
-        // Check cache first
-        const cachedResults = await cacheUtil.get(cacheKey);
-        if (cachedResults) {
-            console.log(`✅ Cache HIT for search: "${searchQuery}"`);
-            
-            // Save to recent searches (if user is authenticated)
-            if (req.user && req.user._id) {
-                await cacheUtil.addRecentSearch(req.user._id.toString(), searchQuery);
-            }
-            
-            return res.json(cachedResults);
-        }
-
-        console.log(`❌ Cache MISS for search: "${searchQuery}" - Fetching from MongoDB`);
-        
-        // Save to recent searches (if user is authenticated)
-        if (req.user && req.user._id) {
-            await cacheUtil.addRecentSearch(req.user._id.toString(), searchQuery);
-        }
-
-        // Search products from MongoDB
-        const products = await Product.find({
-            isActive: true,
-            $or: [
-                { name: { $regex: searchQuery, $options: 'i' } },
-                { description: { $regex: searchQuery, $options: 'i' } },
-                { category: { $regex: searchQuery, $options: 'i' } }
-            ]
-        }).populate('seller', 'name').limit(50);
-
-        const result = {
-            query: searchQuery,
-            count: products.length,
-            products,
-            cached: false,
-            timestamp: Date.now()
-        };
-
-        // Cache the search results for 5 minutes (300 seconds)
-        await cacheUtil.set(cacheKey, result, 300);
-        console.log(`💾 Cached search results for: "${searchQuery}"`);
-
-        res.json(result);
-    } catch (err) {
-        console.error('Search error:', err);
-        res.status(500).json({ error: 'Failed to search products' });
+  try {
+    if (typeof req.query.q !== 'string' || !req.query.q.trim()) {
+      return res.status(400).json({ error: 'Search query is required' });
     }
+    const searchQuery = req.query.q.trim().slice(0, 80);
+    const page = Math.min(10000, Math.max(1, Number.parseInt(req.query.page, 10) || 1));
+    const limit = Math.min(48, Math.max(1, Number.parseInt(req.query.limit, 10) || 24));
+    const escaped = searchQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const category = typeof req.query.category === 'string' ? req.query.category.trim().slice(0, 60) : '';
+    const cacheKey = `search:${searchQuery.toLowerCase()}:${category.toLowerCase()}:${page}:${limit}`;
+    const cachedResults = await cacheUtil.get(cacheKey);
+    if (cachedResults) return res.json(cachedResults);
+
+    if (req.user?._id) await cacheUtil.addRecentSearch(req.user._id.toString(), searchQuery);
+    const filter = {
+      isActive: true,
+      ...(category ? { category: { $regex: category.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' } } : {}),
+      $or: [
+        { name: { $regex: escaped, $options: 'i' } },
+        { description: { $regex: escaped, $options: 'i' } },
+        { category: { $regex: escaped, $options: 'i' } },
+      ],
+    };
+    const [products, total] = await Promise.all([
+      Product.find(filter).select('name price description category brand image seller stock isActive createdAt')
+        .populate('seller', 'name').sort({ createdAt: -1, _id: -1 })
+        .skip((page - 1) * limit).limit(limit).lean(),
+      Product.countDocuments(filter),
+    ]);
+    const result = { query: searchQuery, count: products.length, total, page, pages: Math.ceil(total / limit), products };
+    await cacheUtil.set(cacheKey, result, 20);
+    res.json(result);
+  } catch (err) {
+    console.error('Search error:', err.message);
+    res.status(500).json({ error: 'Failed to search products' });
+  }
 });
 
 /**

@@ -1,7 +1,9 @@
 import express from 'express';
+import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
 import Order from '../models/Order.js';
 import Cart from '../models/Cart.js';
+import Product from '../models/Product.js';
 import authMiddleware from '../middleware/auth.js';
 import { cacheUtil } from '../config/redis.js';
 import { logSecurityEvent, LOG_LEVEL, SECURITY_EVENT } from '../middleware/securityLogger.js';
@@ -9,6 +11,19 @@ import { logSecurityEvent, LOG_LEVEL, SECURITY_EVENT } from '../middleware/secur
 const router = express.Router();
 
 const calculateShipping = (subtotal) => subtotal > 500 ? 0 : 50;
+
+async function invalidateProductCaches(productIds = []) {
+  const tasks = [
+    cacheUtil.delPattern('cache:/api/products*'),
+    cacheUtil.delPattern('cache:/products*'),
+    cacheUtil.delPattern('search:*'),
+  ];
+  for (const id of productIds) {
+    tasks.push(cacheUtil.delPattern(`cache:/api/products/${id}*`));
+    tasks.push(cacheUtil.delPattern(`cache:/products/${id}*`));
+  }
+  await Promise.all(tasks);
+}
 const money = (value) => Number(Number(value || 0).toFixed(2));
 const escapeHtml = (value) => String(value ?? '').replace(/[&<>\"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', "'": '&#39;' }[char]));
 
@@ -34,6 +49,7 @@ router.use(authMiddleware);
 
 // Get user's orders
 router.get('/', async (req, res) => {
+  if (req.userRole !== 'user') return res.status(403).json({ error: 'Customer account required.' });
   try {
     const orders = await Order.find({ user: req.user._id })
       .populate('items.product')
@@ -46,6 +62,7 @@ router.get('/', async (req, res) => {
 
 // Get specific order by ID
 router.get('/:orderId', async (req, res) => {
+  if (req.userRole !== 'user') return res.status(403).json({ error: 'Customer account required.' });
   try {
     const order = await Order.findOne({ 
       _id: req.params.orderId, 
@@ -62,172 +79,129 @@ router.get('/:orderId', async (req, res) => {
   }
 });
 
-// Create new order from cart (form submission)
-router.post('/order', async (req, res) => {
+// All checkout writes (stock reservation, order creation and cart clearing) commit
+// together. MongoDB Atlas and the supplied local Docker stack run as replica sets.
+async function createOrderFromCart({ user, shippingAddress, paymentMethod }) {
+  const session = await mongoose.startSession();
+  let createdOrderId;
+  let changedProductIds = [];
   try {
-    // Get user's cart
-    const cart = await Cart.findOne({ user: req.user._id }).populate('items.product');
-    
-    if (!cart || cart.items.length === 0) {
-      return res.redirect('/cart-view?error=empty');
-    }
-    
-    // Check stock availability
-    for (const item of cart.items) {
-      if (!item.product) {
-        return res.redirect('/cart-view?error=product_not_found');
+    await session.withTransaction(async () => {
+      const cart = await Cart.findOne({ user: user._id }).session(session);
+      if (!cart || !cart.items.length) {
+        const error = new Error('Your cart is empty.'); error.status = 400; throw error;
       }
-      if (item.product.stock < item.quantity) {
-        return res.redirect(`/cart-view?error=insufficient_stock&product=${item.product.name}`);
+
+      const productIds = cart.items.map((item) => item.product);
+      const products = await Product.find({ _id: { $in: productIds }, isActive: true }).session(session);
+      const productById = new Map(products.map((product) => [product._id.toString(), product]));
+      const orderItems = [];
+      let subtotal = 0;
+
+      for (const cartItem of cart.items) {
+        const product = productById.get(cartItem.product.toString());
+        if (!product) {
+          const error = new Error('A product in your cart is no longer available.'); error.status = 409; throw error;
+        }
+        const quantity = Number(cartItem.quantity);
+        if (!Number.isInteger(quantity) || quantity < 1) {
+          const error = new Error('Cart contains an invalid quantity.'); error.status = 400; throw error;
+        }
+
+        // Atomic conditional decrement: concurrent buyers cannot both reserve
+        // the last unit. The transaction rolls back all earlier decrements if
+        // any later item is unavailable.
+        const reserved = await Product.findOneAndUpdate(
+          { _id: product._id, isActive: true, stock: { $gte: quantity } },
+          { $inc: { stock: -quantity } },
+          { new: true, session }
+        );
+        if (!reserved) {
+          const error = new Error(`Insufficient stock for ${product.name}. Please refresh your cart.`);
+          error.status = 409; throw error;
+        }
+        changedProductIds.push(product._id);
+        subtotal += Number(product.price) * quantity;
+        orderItems.push({ product: product._id, quantity, price: Number(product.price) });
       }
-    }
-    
-    // Calculate total
-    let total = 0;
-    const orderItems = cart.items.map(item => {
-      const itemTotal = item.product.price * item.quantity;
-      total += itemTotal;
-      return {
-        product: item.product._id,
-        quantity: item.quantity,
-        price: item.product.price
-      };
+
+      const safeSubtotal = money(subtotal);
+      const shippingFee = calculateShipping(safeSubtotal);
+      const safeAddress = typeof shippingAddress === 'string' && shippingAddress.trim()
+        ? shippingAddress.trim().slice(0, 500)
+        : (user.address || 'No address provided');
+      const safePaymentMethod = paymentMethod === 'Cash on Delivery' ? paymentMethod : 'Cash on Delivery';
+
+      const [order] = await Order.create([{
+        user: user._id,
+        items: orderItems,
+        subtotal: safeSubtotal,
+        shippingFee,
+        totalPrice: money(safeSubtotal + shippingFee),
+        paymentMethod: safePaymentMethod,
+        shippingAddress: safeAddress,
+        status: 'pending',
+      }], { session });
+
+      // A competing checkout on the same cart will conflict/retry and then see
+      // an empty cart rather than creating a duplicate order.
+      cart.items = [];
+      await cart.save({ session });
+      createdOrderId = order._id;
     });
-    
-    // Create order
-    const order = new Order({
-      user: req.user._id,
-      items: orderItems,
-      subtotal: money(total),
-      shippingFee: calculateShipping(total),
-      totalPrice: money(total + calculateShipping(total)),
-      paymentMethod: 'Cash on Delivery',
-      shippingAddress: req.user.address || 'No address provided',
-      status: 'pending'
-    });
-    
-    await order.save();
-    
-    // Decrement stock for each product
-    const Product = (await import('../models/Product.js')).default;
-    for (const item of cart.items) {
-      await Product.findByIdAndUpdate(
-        item.product._id,
-        { $inc: { stock: -item.quantity } }
-      );
-      // Invalidate product detail cache for both API and frontend routes
-      cacheUtil.del(`cache:/products/${item.product._id}`).catch(() => {});
-      cacheUtil.del(`cache:/api/products/${item.product._id}`).catch(() => {});
-    }
-    
-    // Clear cart after successful order
-    cart.items = [];
-    await cart.save();
-    
-    res.redirect('/orders-view?success=order');
+  } finally {
+    await session.endSession();
+  }
+
+  await invalidateProductCaches(changedProductIds);
+  return Order.findById(createdOrderId).populate('items.product');
+}
+
+// Create new order from cart (legacy form submission)
+router.post('/order', async (req, res) => {
+  if (req.userRole !== 'user') return res.status(403).json({ error: 'Customer account required.' });
+  try {
+    await createOrderFromCart({ user: req.user });
+    return res.redirect('/orders-view?success=order');
   } catch (err) {
-    console.error('Place order error:', err.message);
-    res.redirect('/cart-view?error=order');
+    console.error('Place order failed:', err.message);
+    const reason = err.status === 409 ? 'insufficient_stock' : err.status === 400 ? 'empty' : 'order';
+    return res.redirect(`/cart-view?error=${reason}`);
   }
 });
 
 // Create new order from cart (API)
 router.post('/', async (req, res) => {
+  if (req.userRole !== 'user') return res.status(403).json({ error: 'Customer account required.' });
   try {
-    const { shippingAddress, paymentMethod } = req.body;
-    
-    // Get user's cart
-    const cart = await Cart.findOne({ user: req.user._id }).populate('items.product');
-    
-    if (!cart || cart.items.length === 0) {
-      return res.status(400).json({ error: 'Cart is empty' });
-    }
-    
-    // Check stock availability for all items
-    for (const item of cart.items) {
-      if (!item.product) {
-        return res.status(400).json({ error: 'Product not found in cart' });
-      }
-      if (item.product.stock < item.quantity) {
-        return res.status(400).json({ 
-          error: `Insufficient stock for ${item.product.name}. Only ${item.product.stock} available.` 
-        });
-      }
-    }
-    
-    // Calculate total and prepare order items
-    let total = 0;
-    const orderItems = cart.items.map(item => {
-      const itemTotal = item.product.price * item.quantity;
-      total += itemTotal;
-      return {
-        product: item.product._id,
-        quantity: item.quantity,
-        price: item.product.price
-      };
+    const order = await createOrderFromCart({
+      user: req.user,
+      shippingAddress: req.body?.shippingAddress,
+      paymentMethod: req.body?.paymentMethod,
     });
-    
-    // Create order
-    const order = new Order({
-      user: req.user._id,
-      items: orderItems,
-      subtotal: money(total),
-      shippingFee: calculateShipping(total),
-      totalPrice: money(total + calculateShipping(total)),
-      paymentMethod: paymentMethod || 'Cash on Delivery',
-      shippingAddress: shippingAddress || req.user.address || 'No address provided',
-      status: 'pending'
-    });
-    
-    await order.save();
-    
-    // Decrement stock for each product
-    const Product = (await import('../models/Product.js')).default;
-    for (const item of cart.items) {
-      await Product.findByIdAndUpdate(
-        item.product._id,
-        { $inc: { stock: -item.quantity } }
-      );
-      // Invalidate product detail cache for both API and frontend routes
-      cacheUtil.del(`cache:/products/${item.product._id}`).catch(() => {});
-      cacheUtil.del(`cache:/api/products/${item.product._id}`).catch(() => {});
-    }
-    
-    // Clear cart after successful order
-    cart.items = [];
-    await cart.save();
-    
-    // Return populated order
-    const populatedOrder = await Order.findById(order._id).populate('items.product');
-    res.status(201).json(populatedOrder);
+    res.status(201).json(order);
   } catch (err) {
-    console.error('Create order error:', err);
-    res.status(500).json({ error: 'Failed to create order', details: err.message });
+    const status = err.status || 500;
+    if (status >= 500) console.error('Create order failed:', err.message);
+    res.status(status).json({ error: status >= 500 ? 'Failed to create order. Please try again.' : err.message });
   }
 });
 
-// Create a signed invoice link and optionally send it through configured Twilio SMS.
+// Create a signed invoice link. SMS delivery is intentionally deferred to future scope.
 router.post('/:orderId/invoice-link', async (req, res) => {
+  if (req.userRole !== 'user') return res.status(403).json({ error: 'Customer account required.' });
   try {
-    const order = await Order.findOne({ _id: req.params.orderId, user: req.user._id }).populate('user', 'phone name');
+    const order = await Order.findOne({ _id: req.params.orderId, user: req.user._id });
     if (!order) return res.status(404).json({ error: 'Order not found' });
-    const token = jwt.sign({ purpose: 'order-invoice', orderId: order._id.toString(), userId: req.user._id.toString() }, process.env.JWT_SECRET, { expiresIn: '30d' });
+    const token = jwt.sign(
+      { purpose: 'order-invoice', orderId: order._id.toString(), userId: req.user._id.toString() },
+      process.env.JWT_SECRET,
+      { expiresIn: '30d' }
+    );
     const base = (process.env.BACKEND_PUBLIC_URL || process.env.RAILWAY_PUBLIC_DOMAIN || '').replace(/\/$/, '');
     const backendBase = base.startsWith('http') ? base : (base ? `https://${base}` : `${req.protocol}://${req.get('host')}`);
     const invoiceUrl = `${backendBase}/api/orders/invoice/${order._id}/${token}`;
-    const phone = String(order.user?.phone || req.user.phone || '').replace(/[^0-9+]/g, '');
-    let smsSent = false;
-    if (process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && (process.env.TWILIO_FROM || process.env.TWILIO_MESSAGING_SERVICE_SID) && phone) {
-      const to = phone.startsWith('+') ? phone : (phone.length === 10 ? `+91${phone}` : `+${phone}`);
-      const params = new URLSearchParams({ To: to, Body: `Your SecureCommerce order invoice (${order._id.toString().slice(-8)}) is ready: ${invoiceUrl}` });
-      if (process.env.TWILIO_MESSAGING_SERVICE_SID) params.set('MessagingServiceSid', process.env.TWILIO_MESSAGING_SERVICE_SID);
-      else params.set('From', process.env.TWILIO_FROM);
-      const auth = Buffer.from(`${process.env.TWILIO_ACCOUNT_SID}:${process.env.TWILIO_AUTH_TOKEN}`).toString('base64');
-      const smsResponse = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${process.env.TWILIO_ACCOUNT_SID}/Messages.json`, { method: 'POST', headers: { Authorization: `Basic ${auth}`, 'Content-Type': 'application/x-www-form-urlencoded' }, body: params });
-      if (!smsResponse.ok) { const detail = await smsResponse.text(); console.error('Invoice SMS provider error:', detail.slice(0, 500)); return res.status(502).json({ error: 'Invoice created, but SMS delivery failed. You can still open the invoice link.', invoiceUrl }); }
-      smsSent = true;
-    }
-    res.json({ invoiceUrl, smsSent, message: smsSent ? 'Invoice link sent by SMS.' : 'Invoice link generated. Configure Twilio credentials in Railway to enable SMS delivery.' });
+    res.json({ invoiceUrl, message: 'Secure invoice link generated. Open it to print or save your invoice as a PDF.' });
   } catch (error) {
     console.error('Invoice link error:', error.message);
     res.status(500).json({ error: 'Could not generate invoice link.' });
@@ -279,57 +253,64 @@ router.patch('/:orderId/status', async (req, res) => {
     }
 
     const previousStatus = order.status;
-    order.status = status;
-    if (status === 'delivered') order.deliveredAt = new Date();
-    await order.save();
+    const updated = await Order.findOneAndUpdate(
+      { _id: order._id, status: previousStatus },
+      { $set: { status, ...(status === 'delivered' ? { deliveredAt: new Date() } : {}) } },
+      { new: true }
+    ).populate('items.product');
+    if (!updated) return res.status(409).json({ error: 'Order status changed. Refresh and try again.' });
 
     logSecurityEvent({ event: 'ORDER_STATUS_UPDATED', level: LOG_LEVEL.INFO, req,
       userId: req.user._id.toString(), role: 'seller', message: 'Seller updated order fulfilment status',
       meta: { orderId: req.params.orderId, previousStatus, newStatus: status } });
-    res.json(order);
+    res.json(updated);
   } catch (err) {
     console.error('Update order status error:', err.message);
     res.status(500).json({ error: 'Failed to update order status' });
   }
 });
 
-// Cancel order
+// Cancellation and inventory restoration are one transaction. The status
+// predicate plus transaction makes stock restoration exactly-once.
 router.patch('/:orderId/cancel', async (req, res) => {
+  if (req.userRole !== 'user') return res.status(403).json({ error: 'Customer account required.' });
+  const session = await mongoose.startSession();
+  let changedProductIds = [];
   try {
-    const order = await Order.findOne({ 
-      _id: req.params.orderId, 
-      user: req.user._id 
-    }).populate('items.product');
-    
-    if (!order) {
-      return res.status(404).json({ error: 'Order not found' });
-    }
-    
-    if (order.status === 'delivered') {
-      return res.status(400).json({ error: 'Cannot cancel delivered order' });
-    }
-    
-    if (order.status === 'cancelled') {
-      return res.status(400).json({ error: 'Order is already cancelled' });
-    }
-    
-    // Restore stock for cancelled orders
-    const Product = (await import('../models/Product.js')).default;
-    for (const item of order.items) {
-      await Product.findByIdAndUpdate(
-        item.product._id,
-        { $inc: { stock: item.quantity } }
+    await session.withTransaction(async () => {
+      const existing = await Order.findOne({ _id: req.params.orderId, user: req.user._id }).session(session);
+      if (!existing) { const error = new Error('Order not found'); error.status = 404; throw error; }
+      if (!['pending', 'confirmed'].includes(existing.status)) {
+        const error = new Error(existing.status === 'cancelled' ? 'Order is already cancelled' : 'This order can no longer be cancelled after dispatch.');
+        error.status = existing.status === 'cancelled' ? 409 : 400;
+        throw error;
+      }
+
+      const updated = await Order.findOneAndUpdate(
+        { _id: existing._id, user: req.user._id, status: existing.status },
+        { $set: { status: 'cancelled' } },
+        { new: true, session }
       );
-    }
-    
-    order.status = 'cancelled';
-    await order.save();
-    
-    const populatedOrder = await Order.findById(order._id).populate('items.product');
+      if (!updated) { const error = new Error('Order status changed. Refresh and try again.'); error.status = 409; throw error; }
+
+      for (const item of existing.items) {
+        const restored = await Product.updateOne(
+          { _id: item.product },
+          { $inc: { stock: item.quantity } },
+          { session }
+        );
+        if (restored.matchedCount) changedProductIds.push(item.product);
+      }
+    });
+    await invalidateProductCaches(changedProductIds);
+    const populatedOrder = await Order.findById(req.params.orderId).populate('items.product');
     res.json(populatedOrder);
   } catch (err) {
-    console.error('Cancel order error:', err);
-    res.status(500).json({ error: 'Failed to cancel order' });
+    const status = err.status || 500;
+    if (status >= 500) console.error('Cancel order failed:', err.message);
+    res.status(status).json({ error: status >= 500 ? 'Failed to cancel order.' : err.message });
+  } finally {
+    await session.endSession();
   }
 });
 

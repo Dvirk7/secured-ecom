@@ -95,13 +95,19 @@ export const cacheUtil = {
 
   async delPattern(pattern) {
     try {
-      const keys = await redisClient.keys(pattern);
-      if (keys.length > 0) {
-        await redisClient.del(...keys);
+      // SCAN avoids blocking Redis with KEYS on a large production keyspace.
+      let batch = [];
+      for await (const key of redisClient.scanIterator({ MATCH: pattern, COUNT: 100 })) {
+        batch.push(key);
+        if (batch.length >= 100) {
+          await redisClient.del(batch);
+          batch = [];
+        }
       }
+      if (batch.length) await redisClient.del(batch);
       return true;
     } catch (err) {
-      console.error('Redis DEL pattern error:', err);
+      console.error('Redis DEL pattern error:', err.message);
       return false;
     }
   },
