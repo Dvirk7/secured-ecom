@@ -130,6 +130,28 @@ app.use(mongoSanitize);
 app.use(httpAuditLogger);
 
 // ── 7. Rate Limiting ──────────────────────────────────────────────────────────
+// Record each rate-limit condition once per IP + endpoint per 15-minute window.
+// The limiter still rejects every excess request; this only prevents the audit
+// collection from being flooded by repeated 429s from the same client/route.
+const rateLimitLogCooldown = new Map();
+function logRateLimitOnce(req, limiterName, message, limit) {
+  const ip = getClientIp(req);
+  const route = String(req.originalUrl || req.path || '').split('?')[0];
+  const key = `${limiterName}:${ip}:${route}`;
+  const now = Date.now();
+  const lastLoggedAt = rateLimitLogCooldown.get(key) || 0;
+  if (now - lastLoggedAt < 15 * 60 * 1000) return;
+  if (rateLimitLogCooldown.size >= 10000) {
+    for (const [storedKey, timestamp] of rateLimitLogCooldown) {
+      if (now - timestamp >= 15 * 60 * 1000) rateLimitLogCooldown.delete(storedKey);
+    }
+    if (rateLimitLogCooldown.size >= 10000) rateLimitLogCooldown.delete(rateLimitLogCooldown.keys().next().value);
+  }
+  rateLimitLogCooldown.set(key, now);
+  logSecurityEvent({ event: SECURITY_EVENT.RATE_LIMIT_HIT, level: LOG_LEVEL.WARN, req,
+    message, meta: { limit, windowMinutes: 15, limiter: limiterName, deduplicated: true } });
+}
+
 // General API limiter — 100 requests per 15 minutes
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -139,7 +161,7 @@ const apiLimiter = rateLimit({
   message: { error: 'Too many requests, please try again later' },
   keyGenerator: (req) => getClientIp(req),
   handler: (req, res) => {
-    logSecurityEvent({ event: SECURITY_EVENT.RATE_LIMIT_HIT, level: LOG_LEVEL.WARN, req, message: 'General API rate limit exceeded', meta: { limit: 100, windowMinutes: 15 } });
+    logRateLimitOnce(req, 'general-api', 'General API rate limit exceeded', 100);
     res.status(429).json({ error: 'Too many requests, please try again later' });
   },
 });
@@ -155,7 +177,7 @@ const authLimiter = rateLimit({
   message: { error: 'Too many authentication requests, please try again later' },
   keyGenerator: (req) => getClientIp(req),
   handler: (req, res) => {
-    logSecurityEvent({ event: SECURITY_EVENT.RATE_LIMIT_HIT, level: LOG_LEVEL.WARN, req, message: 'Authentication API rate limit exceeded', meta: { limit: 20, windowMinutes: 15 } });
+    logRateLimitOnce(req, 'authentication-api', 'Authentication API rate limit exceeded', 20);
     res.status(429).json({ error: 'Too many authentication requests, please try again later' });
   },
 });
