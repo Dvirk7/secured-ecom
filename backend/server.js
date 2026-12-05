@@ -72,7 +72,6 @@ const PORT = process.env.PORT || 5000;
 // ── 1. Request ID — attach before anything else for audit correlation ─────────
 app.use(requestIdMiddleware);
 app.use(clientIpMiddleware);
-app.use(ipBlocklistMiddleware);
 
 // ── 2. Security Headers via Helmet ────────────────────────────────────────────
 // Why: Helmet sets ~14 HTTP headers that defend against clickjacking, MIME
@@ -111,6 +110,10 @@ app.use(cors({
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
   exposedHeaders: ['X-Total-Count', 'X-Page', 'X-Page-Size', 'X-Total-Pages'],
 }));
+
+// Apply IP blocks after CORS and Helmet so the frontend can render the
+// dedicated restricted-access experience without weakening browser controls.
+app.use(ipBlocklistMiddleware);
 
 // ── 4. Body Parsing — 10kb limit to reduce DoS surface ───────────────────────
 app.use(express.json({ limit: '10kb' }));
