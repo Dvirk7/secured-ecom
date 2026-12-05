@@ -496,7 +496,7 @@ router.post('/security/blocklist', verifyAdmin, requireSecurityPermission, async
     const expiresAt = durationHours ? new Date(Date.now() + durationHours * 60 * 60 * 1000) : null;
     const entry = await IpBlock.findOneAndUpdate(
       { ip },
-      { $set: { ip, reason, source: 'manual', active: true, createdBy: req.admin._id.toString(), expiresAt, revokedAt: null, revokedBy: null, revokeReason: null } },
+      { $set: { ip, reason, source: 'manual', active: true, createdBy: req.admin._id.toString(), lastBlockedAt: new Date(), expiresAt, revokedAt: null, revokedBy: null, revokeReason: null } },
       { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true }
     );
     invalidateIpBlockCache(ip);
