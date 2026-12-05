@@ -61,7 +61,10 @@ export function bruteForceProtect(options = {}) {
 
     try {
       // ── 1. Check IP lockout ─────────────────────────────────────────────
-      const ipLocked = await redisClient.get(keys.lockout);
+      // Read IP/account lockout state concurrently to avoid serial Redis round trips.
+      const lockoutKeys = [keys.lockout, ...(keys.accountLockout ? [keys.accountLockout] : [])];
+      const lockoutValues = await redisClient.mGet(lockoutKeys);
+      const ipLocked = lockoutValues[0];
       if (ipLocked) {
         const ttl = await redisClient.ttl(keys.lockout);
         logSecurityEvent({
@@ -79,7 +82,7 @@ export function bruteForceProtect(options = {}) {
 
       // ── 2. Check account lockout (if account key available) ─────────────
       if (keys.accountLockout) {
-        const acctLocked = await redisClient.get(keys.accountLockout);
+        const acctLocked = lockoutValues[1];
         if (acctLocked) {
           const ttl = await redisClient.ttl(keys.accountLockout);
           logSecurityEvent({
@@ -131,12 +134,10 @@ export function bruteForceProtect(options = {}) {
 
       req.clearLoginAttempts = async () => {
         try {
-          await redisClient.del(keys.attempts);
-          await redisClient.del(keys.lockout);
-          if (keys.accountAttempts) {
-            await redisClient.del(keys.accountAttempts);
-            await redisClient.del(keys.accountLockout);
-          }
+          // One Redis DEL command replaces four sequential network round trips.
+          const keysToClear = [keys.attempts, keys.lockout];
+          if (keys.accountAttempts) keysToClear.push(keys.accountAttempts, keys.accountLockout);
+          await redisClient.del(keysToClear);
         } catch (err) {
           console.error('Brute-force clear error:', err.message);
         }
