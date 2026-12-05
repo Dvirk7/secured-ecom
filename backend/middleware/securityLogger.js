@@ -10,6 +10,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import mongoose from 'mongoose';
 import SecurityEvent from '../models/SecurityEvent.js';
+import { getClientIp } from './clientIp.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -180,7 +181,7 @@ export function logSecurityEvent({ event, level = LOG_LEVEL.INFO, req, userId, r
     level,
     event,
     requestId: req?.requestId || 'unknown',
-    ip: req?.ip || req?.connection?.remoteAddress || 'unknown',
+    ip: getClientIp(req),
     method: req?.method,
     path: safeRequestPath(req),
     userAgent: req?.headers?.['user-agent'],
