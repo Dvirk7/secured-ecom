@@ -1,9 +1,10 @@
 import { lazy, Suspense } from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import useAuthStore from './store/authStore';
 import Navbar from './components/layout/Navbar';
 import Footer from './components/layout/Footer';
+import AccessRestricted from './pages/AccessRestricted';
 
 // Route-level code splitting keeps pages out of the initial JavaScript bundle.
 const Home = lazy(() => import('./pages/Home'));
@@ -45,13 +46,13 @@ function RouteLoading() {
   );
 }
 
-function App() {
+function AppFrame() {
+  const location = useLocation();
+  const restricted = location.pathname === '/access-restricted';
   return (
-    <QueryClientProvider client={queryClient}>
-      <Router>
-        <div className="app">
-          <Navbar />
-          <main className="main-content">
+        <div className={restricted ? 'app restricted-app' : 'app'}>
+          {!restricted && <Navbar />}
+          <main className={restricted ? 'restricted-main' : 'main-content'}>
             <Suspense fallback={<RouteLoading />}>
               <Routes>
                 <Route path="/" element={<Home />} />
@@ -67,6 +68,7 @@ function App() {
                 <Route path="/seller/edit-product/:id" element={<ProtectedRoute requireSeller><EditProduct /></ProtectedRoute>} />
                 <Route path="/seller/add-product" element={<ProtectedRoute requireSeller><AddProduct /></ProtectedRoute>} />
                 <Route path="/seller/community" element={<ProtectedRoute requireSeller><SellerCommunity /></ProtectedRoute>} />
+                <Route path="/access-restricted" element={<AccessRestricted />} />
                 <Route path="/admin/login" element={<AdminLogin />} />
                 <Route path="/admin/dashboard" element={<ProtectedRoute requireAdmin><AdminDashboard /></ProtectedRoute>} />
                 <Route path="/admin/security" element={<ProtectedRoute requireAdmin><AdminSecurity /></ProtectedRoute>} />
@@ -74,9 +76,15 @@ function App() {
               </Routes>
             </Suspense>
           </main>
-          <Footer />
+          {!restricted && <Footer />}
         </div>
-      </Router>
+  );
+}
+
+function App() {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <Router><AppFrame /></Router>
     </QueryClientProvider>
   );
 }
