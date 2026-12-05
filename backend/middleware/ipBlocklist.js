@@ -29,7 +29,7 @@ export async function ipBlocklistMiddleware(req, res, next) {
         ip: { $in: isIP(ip) === 4 ? [ip, `::ffff:${ip}`] : [ip] },
         active: true,
         $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date(now) } }],
-      }).select('_id reason source expiresAt').lean();
+      }).select('_id ip reason source expiresAt createdAt').lean();
       blocked = { checkedAt: now, entry };
       if (blockCache.size > 5000) blockCache.clear();
       blockCache.set(ip, blocked);
@@ -46,7 +46,18 @@ export async function ipBlocklistMiddleware(req, res, next) {
           meta: { blockId: blocked.entry._id.toString(), source: blocked.entry.source },
         });
       }
-      return res.status(403).json({ error: 'Access denied by the application security policy.' });
+      return res.status(403).json({
+        code: 'IP_BLOCKED',
+        error: 'Access denied by the application security policy.',
+        block: {
+          ip: blocked.entry.ip,
+          reason: blocked.entry.reason,
+          blockedAt: blocked.entry.createdAt,
+          expiresAt: blocked.entry.expiresAt,
+          source: blocked.entry.source,
+          reference: blocked.entry._id.toString(),
+        },
+      });
     }
     return next();
   } catch (error) {
