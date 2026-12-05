@@ -441,8 +441,8 @@ router.get('/security/summary', verifyAdmin, requireSecurityPermission, async (r
     res.json({
       window: '24h',
       summary: { total24h, critical24h, warnings24h, failedLogins24h, blocked24h },
-      recentEvents,
-      topIps: topIps.map((item) => { const riskScore = Math.min(100, item.failedLogins * 8 + item.bruteForce * 30 + item.rateLimits * 15 + item.accessDenied * 10 + item.critical * 4); return { ip: item._id, events: item.events, critical: item.critical, failedLogins: item.failedLogins, bruteForce: item.bruteForce, rateLimits: item.rateLimits, accessDenied: item.accessDenied, riskScore, reputation: riskScore >= 70 ? 'high' : riskScore >= 35 ? 'medium' : 'low' }; }),
+      recentEvents: recentEvents.map((event) => ({ ...event, ip: normalizeIp(event.ip) || event.ip })),
+      topIps: topIps.map((item) => { const riskScore = Math.min(100, item.failedLogins * 8 + item.bruteForce * 30 + item.rateLimits * 15 + item.accessDenied * 10 + item.critical * 4); return { ip: normalizeIp(item._id) || item._id, events: item.events, critical: item.critical, failedLogins: item.failedLogins, bruteForce: item.bruteForce, rateLimits: item.rateLimits, accessDenied: item.accessDenied, riskScore, reputation: riskScore >= 70 ? 'high' : riskScore >= 35 ? 'medium' : 'low' }; }),
     });
   } catch (err) {
     console.error('Security summary error:', err.message);
@@ -458,7 +458,7 @@ router.get('/security/events', verifyAdmin, requireSecurityPermission, async (re
     if (['INFO', 'WARN', 'CRITICAL'].includes(req.query.level)) filter.level = req.query.level;
     if (typeof req.query.event === 'string' && /^[A-Z0-9_]{2,64}$/.test(req.query.event)) filter.event = req.query.event;
     const events = await SecurityEvent.find(filter).sort({ timestamp: -1 }).limit(limit).lean();
-    res.json({ events, count: events.length });
+    res.json({ events: events.map((event) => ({ ...event, ip: normalizeIp(event.ip) || event.ip })), count: events.length });
   } catch (err) {
     console.error('Security events error:', err.message);
     res.status(500).json({ error: 'Unable to load security events.' });
@@ -471,7 +471,7 @@ router.get('/security/events', verifyAdmin, requireSecurityPermission, async (re
 router.get('/security/blocklist', verifyAdmin, requireSecurityPermission, async (req, res) => {
   try {
     const entries = await IpBlock.find({ active: true }).sort({ createdAt: -1 }).limit(250).lean();
-    res.json({ entries });
+    res.json({ entries: entries.map((entry) => ({ ...entry, ip: normalizeIp(entry.ip) || entry.ip })) });
   } catch (error) {
     res.status(500).json({ error: 'Unable to load the IP blocklist.' });
   }
@@ -547,7 +547,7 @@ router.get('/security/report.csv', verifyAdmin, requireSecurityPermission, async
       if (/^[\u0000-\u0020]*[=+@\-]/.test(text)) text = `'${text}`;
       return `"${text.replace(/"/g, '""')}"`;
     };
-    const csv = [columns.join(','), ...events.map((event) => columns.map((key) => cell(event[key])).join(','))].join('\r\n');
+    const csv = [columns.join(','), ...events.map((event) => columns.map((key) => cell(key === 'ip' ? (normalizeIp(event.ip) || event.ip) : event[key])).join(','))].join('\r\n');
     logSecurityEvent({ event: SECURITY_EVENT.SECURITY_REPORT_EXPORTED, level: LOG_LEVEL.INFO, req, userId: req.admin._id.toString(), role: 'admin', message: 'Administrator exported a security event CSV report', meta: { rows: events.length, from: start.toISOString(), to: end.toISOString() } });
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="securecommerce-security-report.csv"');
