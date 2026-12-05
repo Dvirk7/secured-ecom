@@ -16,6 +16,7 @@ const User_Schema = new mongoose.Schema({
   },
   address: { type: String, required: true, trim: true },
   isActive: { type: Boolean, default: true },
+  currentSessionId: { type: String, default: null, select: false },
   password: { type: String, required: true, minlength: 6 }
 }, { timestamps: true });
 
