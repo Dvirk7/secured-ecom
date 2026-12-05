@@ -22,6 +22,7 @@ function AdminSecurity() {
   const [health, setHealth] = useState(null);
   const [level, setLevel] = useState('ALL');
   const [eventSearch, setEventSearch] = useState('');
+  const [blockStatus, setBlockStatus] = useState('all');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [lastUpdated, setLastUpdated] = useState(null);
@@ -159,6 +160,8 @@ function AdminSecurity() {
         <article className="security-metric metric-warning"><span>Warnings · 24h</span><strong>{summary?.warnings24h ?? '—'}</strong><small>Review recommended</small></article>
         <article className="security-metric"><span>Failed logins · 24h</span><strong>{summary?.failedLogins24h ?? '—'}</strong><small>Authentication failures</small></article>
         <article className="security-metric metric-critical"><span>Brute-force blocks · 24h</span><strong>{summary?.blocked24h ?? '—'}</strong><small>Existing lockout control triggered</small></article>
+        <article className="security-metric metric-warning"><span>Active IP blocks</span><strong>{blocklist.filter((entry) => entry.status === 'active').length}</strong><small>Currently enforced restrictions</small></article>
+        <article className="security-metric"><span>Released / expired</span><strong>{blocklist.filter((entry) => entry.status !== 'active').length}</strong><small>Historical block records</small></article>
       </div>
 
       <section className="security-panel health-panel">
@@ -209,7 +212,7 @@ function AdminSecurity() {
       </div>
 
       <section className="security-panel blocklist-panel">
-        <div className="security-panel-heading"><div><h2>Internal IP blocklist</h2><p>Active, expired and revoked IPv4/IPv6 restrictions, including who created or revoked each entry.</p></div></div>
+        <div className="security-panel-heading"><div><h2>Internal IP blocklist</h2><p>Active, expired and revoked IPv4/IPv6 restrictions, including who created or revoked each entry.</p></div><select value={blockStatus} onChange={(event) => setBlockStatus(event.target.value)} aria-label="Filter IP block records"><option value="all">All records</option><option value="active">Active only</option><option value="expired">Expired only</option><option value="revoked">Revoked only</option></select></div>
         <form className="blocklist-form no-print" onSubmit={addBlockedIp}>
           <label>IP address<input value={ip} onChange={(event) => setIp(event.target.value)} placeholder="203.0.113.10" required /></label>
           <label>Reason<input value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Repeated abusive requests" maxLength={240} required /></label>
@@ -218,7 +221,7 @@ function AdminSecurity() {
         </form>
         <div className="security-table-wrap">
           <table className="security-table blocklist-table"><thead><tr><th>IP address</th><th>Reason</th><th>Added</th><th>Expires</th><th>Status</th><th>Created by</th><th>Revoked</th><th className="no-print">Action</th></tr></thead>
-            <tbody>{blocklist.map((entry) => <tr key={entry._id}><td><code>{entry.ip}</code></td><td>{entry.reason}</td><td>{new Date(entry.createdAt).toLocaleString()}</td><td>{entry.expiresAt ? new Date(entry.expiresAt).toLocaleString() : 'Never'}</td><td><span className={`severity-pill ${entry.status === 'active' ? 'severity-warn' : 'severity-info'}`}>{entry.status || (entry.active ? 'active' : 'revoked')}</span></td><td>{entry.createdBy || '—'}</td><td>{entry.revokedAt ? `${new Date(entry.revokedAt).toLocaleString()} · ${entry.revokedBy || 'admin'}` : '—'}</td><td className="no-print">{entry.status === 'active' && <button className="unblock-button" onClick={() => removeBlockedIp(entry)}>Revoke / Allow again</button>}</td></tr>)}
+            <tbody>{blocklist.filter((entry) => blockStatus === 'all' || entry.status === blockStatus).map((entry) => <tr key={entry._id}><td><code>{entry.ip}</code></td><td>{entry.reason}</td><td>{new Date(entry.createdAt).toLocaleString()}</td><td>{entry.expiresAt ? new Date(entry.expiresAt).toLocaleString() : 'Never'}</td><td><span className={`severity-pill ${entry.status === 'active' ? 'severity-warn' : 'severity-info'}`}>{entry.status || (entry.active ? 'active' : 'revoked')}</span></td><td>{entry.createdBy || '—'}</td><td>{entry.revokedAt ? `${new Date(entry.revokedAt).toLocaleString()} · ${entry.revokedBy || 'admin'}` : '—'}</td><td className="no-print">{entry.status === 'active' && <button className="unblock-button" onClick={() => removeBlockedIp(entry)}>Revoke / Allow again</button>}</td></tr>)}
               {!blocklist.length && <tr><td colSpan="8" className="security-empty">No IP block history is available.</td></tr>}</tbody>
           </table>
         </div>
