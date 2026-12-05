@@ -17,7 +17,8 @@ const Seller_Schema = new mongoose.Schema({
   },
   password: { type: String, required: true, minlength: 6 },
   products: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Product' }],
-  isActive: { type: Boolean, default: true }
+  isActive: { type: Boolean, default: true },
+  currentSessionId: { type: String, default: null, select: false }
 }, { timestamps: true });
 
 Seller_Schema.pre("save", async function (next) {
