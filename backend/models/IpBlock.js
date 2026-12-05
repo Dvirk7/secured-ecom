@@ -6,6 +6,7 @@ const ipBlockSchema = new mongoose.Schema({
   source: { type: String, enum: ['manual', 'automated'], default: 'manual' },
   active: { type: Boolean, default: true, index: true },
   createdBy: { type: String, default: null },
+  lastBlockedAt: { type: Date, default: Date.now },
   revokedAt: { type: Date, default: null },
   revokedBy: { type: String, default: null },
   revokeReason: { type: String, default: null, maxlength: 240 },
