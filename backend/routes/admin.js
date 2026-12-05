@@ -96,7 +96,7 @@ router.post('/login', adminLoginProtection, async (req, res) => {
     const token = jwt.sign(
       { id: admin._id, role: 'admin', jti: crypto.randomUUID() },
       JWT_SECRET,
-      { expiresIn: '7d' }
+      { expiresIn: '12h' }
     );
     logSecurityEvent({ event: SECURITY_EVENT.ADMIN_LOGIN, level: LOG_LEVEL.INFO, req,
       userId: admin._id.toString(), role: 'admin', message: 'Admin login successful' });
@@ -470,8 +470,13 @@ router.get('/security/events', verifyAdmin, requireSecurityPermission, async (re
 // Internal IP blocklist management — all endpoints are protected by verifyAdmin.
 router.get('/security/blocklist', verifyAdmin, requireSecurityPermission, async (req, res) => {
   try {
-    const entries = await IpBlock.find({ active: true }).sort({ createdAt: -1 }).limit(250).lean();
-    res.json({ entries: entries.map((entry) => ({ ...entry, ip: normalizeIp(entry.ip) || entry.ip })) });
+    const entries = await IpBlock.find({}).sort({ createdAt: -1 }).limit(500).lean();
+    const now = Date.now();
+    res.json({ entries: entries.map((entry) => ({
+      ...entry,
+      ip: normalizeIp(entry.ip) || entry.ip,
+      status: !entry.active ? 'revoked' : entry.expiresAt && new Date(entry.expiresAt).getTime() <= now ? 'expired' : 'active',
+    })) });
   } catch (error) {
     res.status(500).json({ error: 'Unable to load the IP blocklist.' });
   }
@@ -483,6 +488,7 @@ router.post('/security/blocklist', verifyAdmin, requireSecurityPermission, async
     const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 240) : '';
     const durationHours = req.body?.durationHours === undefined ? null : Number(req.body.durationHours);
     if (!ip || !isIP(ip)) return res.status(400).json({ error: 'Enter a valid IPv4 or IPv6 address.' });
+    if (ip === normalizeIp(req.clientIp)) return res.status(409).json({ error: 'Safety lock: you cannot block the IP address currently managing this session. Use a separate test network to verify blocking.' });
     if (!reason) return res.status(400).json({ error: 'A reason is required.' });
     if (durationHours !== null && (!Number.isFinite(durationHours) || durationHours < 1 || durationHours > 8760)) {
       return res.status(400).json({ error: 'Duration must be between 1 and 8760 hours, or left blank for no expiry.' });
@@ -490,7 +496,7 @@ router.post('/security/blocklist', verifyAdmin, requireSecurityPermission, async
     const expiresAt = durationHours ? new Date(Date.now() + durationHours * 60 * 60 * 1000) : null;
     const entry = await IpBlock.findOneAndUpdate(
       { ip },
-      { $set: { ip, reason, source: 'manual', active: true, createdBy: req.admin._id.toString(), expiresAt } },
+      { $set: { ip, reason, source: 'manual', active: true, createdBy: req.admin._id.toString(), expiresAt, revokedAt: null, revokedBy: null, revokeReason: null } },
       { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true }
     );
     invalidateIpBlockCache(ip);
@@ -504,7 +510,7 @@ router.post('/security/blocklist', verifyAdmin, requireSecurityPermission, async
 
 router.delete('/security/blocklist/:id', verifyAdmin, requireSecurityPermission, async (req, res) => {
   try {
-    const entry = await IpBlock.findByIdAndUpdate(req.params.id, { $set: { active: false } }, { new: true });
+    const entry = await IpBlock.findByIdAndUpdate(req.params.id, { $set: { active: false, revokedAt: new Date(), revokedBy: req.admin._id.toString(), revokeReason: 'Revoked by administrator' } }, { new: true });
     if (!entry) return res.status(404).json({ error: 'Blocklist entry not found.' });
     invalidateIpBlockCache(entry.ip);
     logSecurityEvent({ event: SECURITY_EVENT.IP_BLOCKLIST_REMOVED, level: LOG_LEVEL.INFO, req, userId: req.admin._id.toString(), role: 'admin', message: 'Administrator removed an IP from the internal blocklist', meta: { ip: entry.ip, blockId: entry._id.toString() } });
