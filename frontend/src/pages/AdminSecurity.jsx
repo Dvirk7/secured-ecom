@@ -69,7 +69,7 @@ function AdminSecurity() {
 
   useEffect(() => {
     loadData();
-    const timer = window.setInterval(loadData, 15000);
+    const timer = window.setInterval(loadData, 60000);
     return () => window.clearInterval(timer);
   }, [loadData]);
 
@@ -147,7 +147,7 @@ function AdminSecurity() {
 
       <div className="security-status-line">
         <span className={`live-dot ${health?.status === 'degraded' ? 'degraded' : ''}`} />
-        Monitoring {health?.status || 'checking'} · auto-refreshes every 15 seconds
+        Monitoring {health?.status || 'checking'} · auto-refreshes every 60 seconds
         {lastUpdated && <span>Last updated {lastUpdated.toLocaleTimeString()}</span>}
       </div>
       {error && <div className="security-error">{error}</div>}
