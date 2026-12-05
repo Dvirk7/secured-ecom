@@ -17,7 +17,8 @@ const Admin_Schema = new mongoose.Schema({
   },
   password: { type: String, required: true, minlength: 6 },
   role: { type: String, default: 'admin', enum: ['admin', 'superadmin'] },
-  isActive: { type: Boolean, default: true },
+  isActive: { type: Boolean, default: true },,
+  currentSessionId: { type: String, default: null, select: false }
   permissions: {
     canResetPasswords: { type: Boolean, default: true },
     canManageUsers: { type: Boolean, default: true },
