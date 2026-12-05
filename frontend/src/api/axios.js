@@ -28,6 +28,10 @@ api.interceptors.request.use(
 api.interceptors.response.use(
   (response) => response,
   (error) => {
+    if (error.response?.status === 403 && error.response?.data?.code === 'IP_BLOCKED') {
+      try { sessionStorage.setItem('securecommerce-ip-block', JSON.stringify(error.response.data.block || {})); } catch { /* storage may be disabled */ }
+      if (window.location.pathname !== '/access-restricted') window.location.assign('/access-restricted');
+    }
     if (error.response?.status === 401) {
       // Avoid redirect loop if already on a login page
       const isLoginPage = window.location.pathname.includes('/login') ||
