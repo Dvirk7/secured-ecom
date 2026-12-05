@@ -62,11 +62,14 @@ const authMiddleware = async (req, res, next) => {
 
     // ── 4. Load user / seller from DB and check account is still active ────
     if (decoded.role === 'user') {
-      const user = await User.findById(decoded.id);
+      const user = await User.findById(decoded.id).select('+currentSessionId');
       if (!user) {
         logSecurityEvent({ event: SECURITY_EVENT.TOKEN_INVALID, level: LOG_LEVEL.WARN, req,
           message: 'Token references non-existent user', meta: { userId: decoded.id } });
         return res.status(401).json({ error: 'Authentication failed.' });
+      }
+      if (!decoded.jti || user.currentSessionId !== decoded.jti) {
+        return res.status(401).json({ error: 'This session is no longer active. Please sign in again.' });
       }
       // Respect account suspension (isActive flag set by admin)
       if (user.isActive === false) {
@@ -75,11 +78,14 @@ const authMiddleware = async (req, res, next) => {
       req.user = user;
       req.userRole = 'user';
     } else if (decoded.role === 'seller') {
-      const seller = await Seller.findById(decoded.id);
+      const seller = await Seller.findById(decoded.id).select('+currentSessionId');
       if (!seller) {
         logSecurityEvent({ event: SECURITY_EVENT.TOKEN_INVALID, level: LOG_LEVEL.WARN, req,
           message: 'Token references non-existent seller', meta: { sellerId: decoded.id } });
         return res.status(401).json({ error: 'Authentication failed.' });
+      }
+      if (!decoded.jti || seller.currentSessionId !== decoded.jti) {
+        return res.status(401).json({ error: 'This session is no longer active. Please sign in again.' });
       }
       if (seller.isActive === false) {
         return res.status(403).json({ error: 'Account suspended.' });
