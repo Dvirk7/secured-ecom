@@ -3,6 +3,13 @@ import { useNavigate } from 'react-router-dom';
 import useAuthStore from '../store/authStore';
 import './Auth.css';
 
+function redirectIfBlocked(response, data) {
+  if (response.status !== 403 || data?.code !== 'IP_BLOCKED') return false;
+  try { sessionStorage.setItem('securecommerce-ip-block', JSON.stringify(data.block || {})); } catch { /* storage may be disabled */ }
+  window.location.assign('/access-restricted');
+  return true;
+}
+
 function AdminLogin() {
   const navigate = useNavigate();
   const setAuth = useAuthStore((state) => state.setAuth);
@@ -28,6 +35,7 @@ function AdminLogin() {
       });
 
       const data = await response.json();
+      if (redirectIfBlocked(response, data)) return;
 
       if (!response.ok) {
         throw new Error(data.error || 'Login failed');
