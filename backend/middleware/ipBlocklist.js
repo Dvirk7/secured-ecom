@@ -29,7 +29,7 @@ export async function ipBlocklistMiddleware(req, res, next) {
         ip: { $in: isIP(ip) === 4 ? [ip, `::ffff:${ip}`] : [ip] },
         active: true,
         $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date(now) } }],
-      }).select('_id ip reason source expiresAt createdAt').lean();
+      }).select('_id ip reason source expiresAt createdAt lastBlockedAt').lean();
       blocked = { checkedAt: now, entry };
       if (blockCache.size > 5000) blockCache.clear();
       blockCache.set(ip, blocked);
@@ -52,7 +52,7 @@ export async function ipBlocklistMiddleware(req, res, next) {
         block: {
           ip: blocked.entry.ip,
           reason: blocked.entry.reason,
-          blockedAt: blocked.entry.createdAt,
+          blockedAt: blocked.entry.lastBlockedAt || blocked.entry.createdAt,
           expiresAt: blocked.entry.expiresAt,
           source: blocked.entry.source,
           reference: blocked.entry._id.toString(),
