@@ -28,7 +28,7 @@ const ProtectedRoute = ({ children, requireSeller = false, requireAdmin = false 
   const { isAuthenticated, user } = useAuthStore();
   if (!isAuthenticated) return <Navigate to="/login" replace />;
   if (requireSeller && user?.role !== 'seller') return <Navigate to="/" replace />;
-  if (requireAdmin && user?.role !== 'admin') return <Navigate to="/admin/login" replace />;
+  if (requireAdmin && (user?.role !== 'admin' || !sessionStorage.getItem('admin-session-token'))) return <Navigate to="/admin/login" replace />;
   return children;
 };
 
