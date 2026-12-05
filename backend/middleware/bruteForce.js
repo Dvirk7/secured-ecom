@@ -10,6 +10,7 @@
 
 import redisClient from '../config/redis.js';
 import { logSecurityEvent, LOG_LEVEL, SECURITY_EVENT } from './securityLogger.js';
+import { getClientIp } from './clientIp.js';
 
 const DEFAULTS = {
   MAX_ATTEMPTS: 5,          // failures before lockout
@@ -54,7 +55,7 @@ export function bruteForceProtect(options = {}) {
   } = options;
 
   return async (req, res, next) => {
-    const ip = req.ip || req.connection?.remoteAddress || 'unknown';
+    const ip = getClientIp(req);
     const accountKey = getAccountKey ? getAccountKey(req) : null;
     const keys = makeKeys(ip, accountKey);
 
