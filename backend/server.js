@@ -41,6 +41,7 @@ import { initializeWebSocket } from './websocket/handler.js';
 // Security Middleware
 import { requestIdMiddleware, httpAuditLogger, logSecurityEvent, LOG_LEVEL, SECURITY_EVENT } from './middleware/securityLogger.js';
 import { ipBlocklistMiddleware } from './middleware/ipBlocklist.js';
+import { clientIpMiddleware, getClientIp } from './middleware/clientIp.js';
 import { mongoSanitize } from './middleware/validation.js';
 
 dotenv.config();
@@ -70,6 +71,7 @@ const PORT = process.env.PORT || 5000;
 
 // ── 1. Request ID — attach before anything else for audit correlation ─────────
 app.use(requestIdMiddleware);
+app.use(clientIpMiddleware);
 app.use(ipBlocklistMiddleware);
 
 // ── 2. Security Headers via Helmet ────────────────────────────────────────────
@@ -132,7 +134,7 @@ const apiLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many requests, please try again later' },
-  keyGenerator: (req) => req.ip,
+  keyGenerator: (req) => getClientIp(req),
   handler: (req, res) => {
     logSecurityEvent({ event: SECURITY_EVENT.RATE_LIMIT_HIT, level: LOG_LEVEL.WARN, req, message: 'General API rate limit exceeded', meta: { limit: 100, windowMinutes: 15 } });
     res.status(429).json({ error: 'Too many requests, please try again later' });
@@ -148,7 +150,7 @@ const authLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many authentication requests, please try again later' },
-  keyGenerator: (req) => req.ip,
+  keyGenerator: (req) => getClientIp(req),
   handler: (req, res) => {
     logSecurityEvent({ event: SECURITY_EVENT.RATE_LIMIT_HIT, level: LOG_LEVEL.WARN, req, message: 'Authentication API rate limit exceeded', meta: { limit: 20, windowMinutes: 15 } });
     res.status(429).json({ error: 'Too many authentication requests, please try again later' });
