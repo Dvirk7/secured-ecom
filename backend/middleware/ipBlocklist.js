@@ -1,6 +1,7 @@
 import { isIP } from 'node:net';
 import mongoose from 'mongoose';
 import IpBlock from '../models/IpBlock.js';
+import { getClientIp, normalizeClientIp } from './clientIp.js';
 import { logSecurityEvent, LOG_LEVEL, SECURITY_EVENT } from './securityLogger.js';
 
 const CACHE_TTL_MS = 15000;
@@ -8,8 +9,7 @@ const blockCache = new Map();
 const lastBlockedLog = new Map();
 
 export function normalizeIp(value) {
-  const raw = String(value || '').trim().replace(/^::ffff:/i, '');
-  return isIP(raw) ? raw : null;
+  return normalizeClientIp(String(value || ''));
 }
 
 export function invalidateIpBlockCache(ip) {
@@ -18,7 +18,7 @@ export function invalidateIpBlockCache(ip) {
 }
 
 export async function ipBlocklistMiddleware(req, res, next) {
-  const ip = normalizeIp(req.ip || req.socket?.remoteAddress);
+  const ip = normalizeIp(getClientIp(req));
   if (!ip || mongoose.connection.readyState !== 1) return next();
 
   try {
@@ -26,7 +26,7 @@ export async function ipBlocklistMiddleware(req, res, next) {
     let blocked = blockCache.get(ip);
     if (!blocked || blocked.checkedAt + CACHE_TTL_MS < now) {
       const entry = await IpBlock.findOne({
-        ip,
+        ip: { $in: isIP(ip) === 4 ? [ip, `::ffff:${ip}`] : [ip] },
         active: true,
         $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date(now) } }],
       }).select('_id reason source expiresAt').lean();
