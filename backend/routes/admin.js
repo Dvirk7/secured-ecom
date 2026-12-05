@@ -461,7 +461,7 @@ router.get('/security/summary', verifyAdmin, requireSecurityPermission, async (r
       window: '24h',
       summary: { total24h, critical24h, warnings24h, failedLogins24h, blocked24h },
       recentEvents: recentEvents.map((event) => ({ ...event, ip: normalizeIp(event.ip) || event.ip })),
-      topIps: topIps.map((item) => { const riskScore = Math.min(100, item.failedLogins * 8 + item.bruteForce * 30 + item.rateLimits * 15 + item.accessDenied * 10 + item.critical * 4); return { ip: normalizeIp(item._id) || item._id, events: item.events, critical: item.critical, failedLogins: item.failedLogins, bruteForce: item.bruteForce, rateLimits: item.rateLimits, accessDenied: item.accessDenied, riskScore, reputation: riskScore >= 70 ? 'high' : riskScore >= 35 ? 'medium' : 'low' }; }),
+      topIps: topIps.map((item) => { const riskScore = Math.min(100, item.failedLogins * 8 + item.bruteForce * 30 + Math.min(item.rateLimits, 2) * 5 + item.accessDenied * 10 + item.critical * 4); return { ip: normalizeIp(item._id) || item._id, events: item.events, critical: item.critical, failedLogins: item.failedLogins, bruteForce: item.bruteForce, rateLimits: item.rateLimits, accessDenied: item.accessDenied, riskScore, reputation: riskScore >= 70 ? 'high' : riskScore >= 35 ? 'medium' : 'low' }; }),
     });
   } catch (err) {
     console.error('Security summary error:', err.message);
