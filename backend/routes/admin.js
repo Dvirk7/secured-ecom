@@ -58,9 +58,12 @@ const verifyAdmin = async (req, res, next) => {
         userId: decoded.id, message: 'Revoked admin token used' });
       return res.status(401).json({ error: 'Token has been revoked.' });
     }
-    const admin = await Admin.findById(decoded.id);
+    const admin = await Admin.findById(decoded.id).select('+currentSessionId');
     if (!admin || !admin.isActive) {
       return res.status(403).json({ error: 'Admin account not found or inactive.' });
+    }
+    if (!decoded.jti || admin.currentSessionId !== decoded.jti) {
+      return res.status(401).json({ error: 'Admin session expired or was replaced. Please sign in again.' });
     }
     req.admin = admin; req.token = token; req.tokenDecoded = decoded;
     next();
@@ -93,10 +96,12 @@ router.post('/login', adminLoginProtection, async (req, res) => {
       return res.status(401).json({ error: 'Invalid credentials.' });
     }
     await req.clearLoginAttempts();
+    const sessionId = crypto.randomUUID();
+    await Admin.findByIdAndUpdate(admin._id, { $set: { currentSessionId: sessionId } });
     const token = jwt.sign(
-      { id: admin._id, role: 'admin', jti: crypto.randomUUID() },
+      { id: admin._id, role: 'admin', jti: sessionId },
       JWT_SECRET,
-      { expiresIn: '12h' }
+      { expiresIn: '2h' }
     );
     logSecurityEvent({ event: SECURITY_EVENT.ADMIN_LOGIN, level: LOG_LEVEL.INFO, req,
       userId: admin._id.toString(), role: 'admin', message: 'Admin login successful' });
@@ -115,6 +120,20 @@ router.post('/login', adminLoginProtection, async (req, res) => {
   } catch (err) {
     console.error('Admin login error:', err);
     res.status(500).json({ error: err.message });
+  }
+});
+
+// Admin logout revokes the current token and clears the account's active session.
+router.post('/logout', verifyAdmin, async (req, res) => {
+  try {
+    const revoked = await blacklistToken(req.token);
+    if (!revoked) return res.status(503).json({ error: 'Session revocation is temporarily unavailable. Please retry logout.' });
+    await Admin.updateOne({ _id: req.admin._id, currentSessionId: req.tokenDecoded.jti }, { $set: { currentSessionId: null } });
+    logSecurityEvent({ event: SECURITY_EVENT.LOGOUT, level: LOG_LEVEL.INFO, req,
+      userId: req.admin._id.toString(), role: 'admin', message: 'Administrator logged out and session revoked' });
+    res.json({ message: 'Admin logged out successfully.' });
+  } catch (err) {
+    res.status(500).json({ error: 'Admin logout failed.' });
   }
 });
 
