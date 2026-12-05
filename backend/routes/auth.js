@@ -167,7 +167,9 @@ router.post('/seller/login', sellerLoginProtection, validateSellerLogin, handleV
     }
 
     await req.clearLoginAttempts();
-    const token = signToken({ id: seller._id, role: 'seller' });
+    const sessionId = crypto.randomUUID();
+    await Seller.findByIdAndUpdate(seller._id, { $set: { currentSessionId: sessionId } });
+    const token = signToken({ id: seller._id, role: 'seller' }, sessionId);
 
     logSecurityEvent({ event: SECURITY_EVENT.LOGIN_SUCCESS, level: LOG_LEVEL.INFO, req,
       userId: seller._id.toString(), role: 'seller', message: 'Seller login successful' });
