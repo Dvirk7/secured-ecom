@@ -12,7 +12,8 @@ const api = axios.create({
 // Attach JWT to every outgoing request
 api.interceptors.request.use(
   (config) => {
-    const token = localStorage.getItem('token');
+    const isAdminRoute = window.location.pathname.startsWith('/admin');
+    const token = isAdminRoute ? sessionStorage.getItem('admin-session-token') : localStorage.getItem('token');
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
@@ -37,10 +38,9 @@ api.interceptors.response.use(
       const isLoginPage = window.location.pathname.includes('/login') ||
                           window.location.pathname.includes('/admin');
       localStorage.removeItem('token');
+      sessionStorage.removeItem('admin-session-token');
       localStorage.removeItem('user');
-      if (!isLoginPage) {
-        window.location.href = '/login';
-      }
+      if (!isLoginPage) window.location.href = window.location.pathname.startsWith('/admin') ? '/admin/login' : '/login';
     }
     return Promise.reject(error);
   }
