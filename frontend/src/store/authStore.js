@@ -71,7 +71,12 @@ const useAuthStore = create(
 
       // Direct auth setter for admin login (which handles its own API call)
       setAuth: (token, user) => {
-        localStorage.setItem('token', token);
+        if (user?.role === 'admin') {
+          localStorage.removeItem('token');
+          sessionStorage.setItem('admin-session-token', token);
+        } else {
+          localStorage.setItem('token', token);
+        }
         set({ user, token, isAuthenticated: true });
       },
 
@@ -80,15 +85,15 @@ const useAuthStore = create(
         // Without this the token remains valid server-side for its full 7-day
         // lifetime even after the user clicks "Logout" — defeating revocation.
         try {
-          const token = localStorage.getItem('token');
-          if (token) {
-            await api.post('/auth/logout');
-          }
+          const isAdmin = useAuthStore.getState().user?.role === 'admin';
+          const token = isAdmin ? sessionStorage.getItem('admin-session-token') : localStorage.getItem('token');
+          if (token) await api.post(isAdmin ? '/admin/logout' : '/auth/logout');
         } catch (_err) {
           // If the server call fails (e.g. already expired, network error)
           // we still clear local state so the user is logged out on the client.
         } finally {
           localStorage.removeItem('token');
+          sessionStorage.removeItem('admin-session-token');
           localStorage.removeItem('user');
           set({ user: null, token: null, isAuthenticated: false });
         }
@@ -114,11 +119,9 @@ const useAuthStore = create(
     }),
     {
       name: 'auth-storage',
-      partialize: (state) => ({ 
-        user: state.user, 
-        token: state.token, 
-        isAuthenticated: state.isAuthenticated 
-      }),
+      partialize: (state) => state.user?.role === 'admin'
+        ? { user: null, token: null, isAuthenticated: false }
+        : { user: state.user, token: state.token, isAuthenticated: state.isAuthenticated },
     }
   )
 );
