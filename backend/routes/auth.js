@@ -30,11 +30,11 @@ import { logSecurityEvent, LOG_LEVEL, SECURITY_EVENT } from '../middleware/secur
 const router = express.Router();
 
 const JWT_SECRET = process.env.JWT_SECRET;
-const JWT_EXPIRY = '7d';
+const JWT_EXPIRY = '4h';
 
-function signToken(payload) {
+function signToken(payload, sessionId = crypto.randomUUID()) {
   return jwt.sign(
-    { ...payload, jti: crypto.randomUUID() },
+    { ...payload, jti: sessionId },
     JWT_SECRET,
     { expiresIn: JWT_EXPIRY }
   );
@@ -63,7 +63,9 @@ router.post('/register', validateUser, handleValidationErrors, async (req, res) 
 
     const user = new User({ name, phone, password, address });
     await user.save();
-    const token = signToken({ id: user._id, role: 'user' });
+    const sessionId = crypto.randomUUID();
+    await User.findByIdAndUpdate(user._id, { $set: { currentSessionId: sessionId } });
+    const token = signToken({ id: user._id, role: 'user' }, sessionId);
 
     logSecurityEvent({ event: SECURITY_EVENT.REGISTER_SUCCESS, level: LOG_LEVEL.INFO, req,
       userId: user._id.toString(), role: 'user', message: 'New user registered' });
@@ -101,7 +103,9 @@ router.post('/login', userLoginProtection, validateLogin, handleValidationErrors
     }
 
     await req.clearLoginAttempts();
-    const token = signToken({ id: user._id, role: 'user' });
+    const sessionId = crypto.randomUUID();
+    await User.findByIdAndUpdate(user._id, { $set: { currentSessionId: sessionId } });
+    const token = signToken({ id: user._id, role: 'user' }, sessionId);
 
     logSecurityEvent({ event: SECURITY_EVENT.LOGIN_SUCCESS, level: LOG_LEVEL.INFO, req,
       userId: user._id.toString(), role: 'user', message: 'User login successful' });
@@ -124,7 +128,9 @@ router.post('/seller/register', validateSeller, handleValidationErrors, async (r
 
     const seller = new Seller({ name, email, password });
     await seller.save();
-    const token = signToken({ id: seller._id, role: 'seller' });
+    const sessionId = crypto.randomUUID();
+    await Seller.findByIdAndUpdate(seller._id, { $set: { currentSessionId: sessionId } });
+    const token = signToken({ id: seller._id, role: 'seller' }, sessionId);
 
     logSecurityEvent({ event: SECURITY_EVENT.REGISTER_SUCCESS, level: LOG_LEVEL.INFO, req,
       userId: seller._id.toString(), role: 'seller', message: 'New seller registered' });
@@ -180,6 +186,7 @@ router.post('/logout', authMiddleware, async (req, res) => {
   try {
     const revoked = await blacklistToken(req.token);
     if (!revoked) return res.status(503).json({ error: 'Session revocation is temporarily unavailable. Please retry logout.' });
+    await req.user.constructor.updateOne({ _id: req.user._id, currentSessionId: req.tokenDecoded.jti }, { $set: { currentSessionId: null } });
     logSecurityEvent({ event: SECURITY_EVENT.LOGOUT, level: LOG_LEVEL.INFO, req,
       userId: req.user?._id?.toString(), role: req.userRole, message: 'User logged out, token revoked' });
     res.json({ message: 'Logged out successfully.' });
