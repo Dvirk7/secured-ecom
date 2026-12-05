@@ -5,6 +5,13 @@ import './AdminSecurity.css';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
+function redirectIfBlocked(response, data) {
+  if (response.status !== 403 || data?.code !== 'IP_BLOCKED') return false;
+  try { sessionStorage.setItem('securecommerce-ip-block', JSON.stringify(data.block || {})); } catch { /* storage may be disabled */ }
+  window.location.assign('/access-restricted');
+  return true;
+}
+
 function AdminSecurity() {
   const navigate = useNavigate();
   const { token, user } = useAuthStore();
@@ -14,6 +21,7 @@ function AdminSecurity() {
   const [blocklist, setBlocklist] = useState([]);
   const [health, setHealth] = useState(null);
   const [level, setLevel] = useState('ALL');
+  const [eventSearch, setEventSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [lastUpdated, setLastUpdated] = useState(null);
@@ -41,6 +49,7 @@ function AdminSecurity() {
       const [summaryData, eventsData, blockData, healthData] = await Promise.all([
         summaryResponse.json(), eventsResponse.json(), blockResponse.json(), healthResponse.json(),
       ]);
+      if ([summaryResponse, eventsResponse, blockResponse, healthResponse].some((response, index) => redirectIfBlocked(response, [summaryData, eventsData, blockData, healthData][index]))) return;
       if (!summaryResponse.ok || !eventsResponse.ok || !blockResponse.ok || !healthResponse.ok) {
         throw new Error(summaryData.error || eventsData.error || blockData.error || healthData.error || 'Unable to load security data');
       }
@@ -74,6 +83,7 @@ function AdminSecurity() {
         body: JSON.stringify({ ip, reason, durationHours: durationHours ? Number(durationHours) : undefined }),
       });
       const data = await response.json();
+      if (redirectIfBlocked(response, data)) return;
       if (!response.ok) throw new Error(data.error || 'Unable to add IP');
       setIp(''); setReason(''); setDurationHours('');
       setActionMessage('IP added to the internal blocklist.');
@@ -90,6 +100,7 @@ function AdminSecurity() {
     try {
       const response = await fetch(`${API_URL}/admin/security/blocklist/${entry._id}`, { method: 'DELETE', headers: authHeaders });
       const data = await response.json();
+      if (redirectIfBlocked(response, data)) return;
       if (!response.ok) throw new Error(data.error || 'Unable to remove IP');
       setActionMessage(`${entry.ip} removed from the blocklist.`);
       await loadData();
@@ -164,6 +175,7 @@ function AdminSecurity() {
         <section className="security-panel">
           <div className="security-panel-heading">
             <div><h2>Security event timeline</h2><p>Newest events first · maximum 100 displayed</p></div>
+            <input value={eventSearch} onChange={(event) => setEventSearch(event.target.value)} placeholder="Search IP, event or details" aria-label="Search security events" />
             <select value={level} onChange={(event) => setLevel(event.target.value)} aria-label="Filter events by severity">
               <option value="ALL">All severity</option><option value="CRITICAL">Critical</option><option value="WARN">Warning</option><option value="INFO">Info</option>
             </select>
@@ -172,7 +184,7 @@ function AdminSecurity() {
             <table className="security-table">
               <thead><tr><th>Time</th><th>Severity</th><th>Event</th><th>Source IP</th><th>Details</th></tr></thead>
               <tbody>
-                {events.map((event) => (
+                {events.filter((event) => !eventSearch || [event.ip, event.event, event.message, event.path, event.requestId].some((value) => String(value || '').toLowerCase().includes(eventSearch.toLowerCase()))).map((event) => (
                   <tr key={event._id}>
                     <td>{new Date(event.timestamp).toLocaleString()}</td>
                     <td><span className={`severity-pill severity-${String(event.level).toLowerCase()}`}>{event.level}</span></td>
@@ -197,7 +209,7 @@ function AdminSecurity() {
       </div>
 
       <section className="security-panel blocklist-panel">
-        <div className="security-panel-heading"><div><h2>Internal IP blocklist</h2><p>Exact IPv4/IPv6 addresses blocked at the API edge. Entries are not a public reputation feed.</p></div></div>
+        <div className="security-panel-heading"><div><h2>Internal IP blocklist</h2><p>Active, expired and revoked IPv4/IPv6 restrictions, including who created or revoked each entry.</p></div></div>
         <form className="blocklist-form no-print" onSubmit={addBlockedIp}>
           <label>IP address<input value={ip} onChange={(event) => setIp(event.target.value)} placeholder="203.0.113.10" required /></label>
           <label>Reason<input value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Repeated abusive requests" maxLength={240} required /></label>
@@ -205,13 +217,13 @@ function AdminSecurity() {
           <button type="submit" disabled={savingIp}>{savingIp ? 'Adding…' : 'Block IP'}</button>
         </form>
         <div className="security-table-wrap">
-          <table className="security-table blocklist-table"><thead><tr><th>IP address</th><th>Reason</th><th>Added</th><th>Expires</th><th className="no-print">Action</th></tr></thead>
-            <tbody>{blocklist.map((entry) => <tr key={entry._id}><td><code>{entry.ip}</code></td><td>{entry.reason}</td><td>{new Date(entry.createdAt).toLocaleString()}</td><td>{entry.expiresAt ? new Date(entry.expiresAt).toLocaleString() : 'Never'}</td><td className="no-print"><button className="unblock-button" onClick={() => removeBlockedIp(entry)}>Unblock</button></td></tr>)}
-              {!blocklist.length && <tr><td colSpan="5" className="security-empty">No active IP blocks.</td></tr>}</tbody>
+          <table className="security-table blocklist-table"><thead><tr><th>IP address</th><th>Reason</th><th>Added</th><th>Expires</th><th>Status</th><th>Created by</th><th>Revoked</th><th className="no-print">Action</th></tr></thead>
+            <tbody>{blocklist.map((entry) => <tr key={entry._id}><td><code>{entry.ip}</code></td><td>{entry.reason}</td><td>{new Date(entry.createdAt).toLocaleString()}</td><td>{entry.expiresAt ? new Date(entry.expiresAt).toLocaleString() : 'Never'}</td><td><span className={`severity-pill ${entry.status === 'active' ? 'severity-warn' : 'severity-info'}`}>{entry.status || (entry.active ? 'active' : 'revoked')}</span></td><td>{entry.createdBy || '—'}</td><td>{entry.revokedAt ? `${new Date(entry.revokedAt).toLocaleString()} · ${entry.revokedBy || 'admin'}` : '—'}</td><td className="no-print">{entry.status === 'active' && <button className="unblock-button" onClick={() => removeBlockedIp(entry)}>Revoke / Allow again</button>}</td></tr>)}
+              {!blocklist.length && <tr><td colSpan="8" className="security-empty">No IP block history is available.</td></tr>}</tbody>
           </table>
         </div>
       </section>
-      <p className="security-footnote">This is an application-level, rule-based monitoring module. Risk scores are signals, not proof of malicious activity; blocklist decisions remain administrator-controlled. It is not a replacement for a network SIEM.</p>
+      <p className="security-footnote">The current administrator session expires after 12 hours. This is an application-level, rule-based monitoring module. Risk scores are signals, not proof of malicious activity; blocklist decisions remain administrator-controlled. It is not a replacement for a network SIEM.</p>
     </section>
   );
 }
