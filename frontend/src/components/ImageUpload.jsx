@@ -1,250 +1,120 @@
-import { useState, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import api from '../api/axios';
-import { getImageUrl, getPlaceholderImage } from '../utils/imageHelper';
+import { getImageUrl } from '../utils/imageHelper';
+import './ImageUpload.css';
 
-export default function ImageUpload({ onImageUpload, onUploadStart, onUploadEnd, initialImage = null }) {
-  const [preview, setPreview] = useState(initialImage);
+export default function ImageUpload({ onImageUpload, onUploadStart, onUploadEnd, initialImage = '' }) {
+  const [preview, setPreview] = useState(initialImage || '');
   const [uploading, setUploading] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const [error, setError] = useState('');
   const fileInputRef = useRef(null);
 
+  useEffect(() => {
+    setPreview(initialImage || '');
+  }, [initialImage]);
+
   const handleFile = async (file) => {
+    if (!file) return;
     setError('');
 
-    // Validate file type
-    const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp'];
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
     if (!allowedTypes.includes(file.type)) {
-      setError('Only image files are allowed (JPEG, PNG, GIF, WebP)');
+      setError('Choose a JPEG, PNG, GIF or WebP image.');
       return;
     }
-
-    // Validate file size (10MB)
     if (file.size > 10 * 1024 * 1024) {
-      setError('File size must be less than 10MB');
+      setError('Image must be smaller than 10MB.');
       return;
     }
 
-    // Show preview
     const reader = new FileReader();
-    reader.onloadend = () => {
-      setPreview(reader.result);
-    };
+    reader.onload = () => setPreview(String(reader.result || ''));
+    reader.onerror = () => setError('Could not preview this image. Please try another file.');
     reader.readAsDataURL(file);
 
-    // Upload file
+    setUploading(true);
+    onUploadStart?.();
     try {
-      setUploading(true);
-      onUploadStart?.(); // Notify parent that upload started
-      
-      const formData = new FormData();
-      formData.append('image', file);
-
-      const response = await api.post('/upload', formData, {
-        headers: {
-          'Content-Type': 'multipart/form-data',
-        }
-      });
-
-      if (response.data.success) {
-        setPreview(response.data.imagePath); // Update preview with actual URL
-        onImageUpload(response.data.imagePath);
-      } else {
-        setError(response.data.message || 'Upload failed');
+      const body = new FormData();
+      body.append('image', file);
+      // Do not set Content-Type manually: the browser must add the multipart boundary.
+      const response = await api.post('/upload', body, { timeout: 90000 });
+      const imagePath = response.data?.imagePath;
+      if (!response.data?.success || !imagePath) {
+        throw new Error(response.data?.message || 'The server did not return an image URL.');
       }
+      setPreview(imagePath);
+      onImageUpload?.(imagePath);
     } catch (err) {
-      console.error('❌ Upload error:', err);
-      console.error('Error response:', err.response?.data);
-      setError(err.response?.data?.message || 'Failed to upload image');
+      console.error('Image upload failed:', err);
+      setError(err.response?.data?.error || err.response?.data?.message || err.message || 'Image upload failed. Please try again.');
+      setPreview(initialImage || '');
     } finally {
       setUploading(false);
-      onUploadEnd?.(); // Notify parent that upload ended
+      onUploadEnd?.();
+      if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
 
   const handleDrag = (e) => {
     e.preventDefault();
     e.stopPropagation();
-    if (e.type === 'dragenter' || e.type === 'dragover') {
-      setDragActive(true);
-    } else if (e.type === 'dragleave') {
-      setDragActive(false);
-    }
+    if (uploading) return;
+    setDragActive(e.type === 'dragenter' || e.type === 'dragover');
   };
 
   const handleDrop = (e) => {
     e.preventDefault();
     e.stopPropagation();
     setDragActive(false);
-
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      handleFile(e.dataTransfer.files[0]);
-    }
-  };
-
-  const handleChange = (e) => {
-    e.preventDefault();
-    if (e.target.files && e.target.files[0]) {
-      handleFile(e.target.files[0]);
-    }
-  };
-
-  const handleClick = () => {
-    fileInputRef.current?.click();
+    if (!uploading && e.dataTransfer.files?.[0]) handleFile(e.dataTransfer.files[0]);
   };
 
   return (
     <div className="image-upload-container">
-      <div
+      <button
+        type="button"
         className={`upload-area ${dragActive ? 'drag-active' : ''} ${uploading ? 'uploading' : ''}`}
         onDragEnter={handleDrag}
         onDragLeave={handleDrag}
         onDragOver={handleDrag}
         onDrop={handleDrop}
-        onClick={handleClick}
+        onClick={() => !uploading && fileInputRef.current?.click()}
+        disabled={uploading}
+        aria-label="Choose a product image"
       >
         <input
           ref={fileInputRef}
           type="file"
-          accept="image/*"
-          onChange={handleChange}
-          style={{ display: 'none' }}
+          accept="image/jpeg,image/png,image/gif,image/webp"
+          onChange={(e) => handleFile(e.target.files?.[0])}
+          hidden
         />
-
         {preview ? (
-          <div className="preview-container">
-            <img src={preview.startsWith('data:') ? preview : getImageUrl(preview)} alt="Preview" className="preview-image" />
-            <div className="preview-overlay">
-              <p>Click or drag to change image</p>
-            </div>
-          </div>
+          <span className="preview-container">
+            <img
+              src={preview.startsWith('data:') ? preview : getImageUrl(preview)}
+              alt="Product preview"
+              className="preview-image"
+            />
+            <span className="preview-overlay">Click or drop to change image</span>
+          </span>
         ) : (
-          <div className="upload-placeholder">
-            <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <span className="upload-placeholder">
+            <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
               <polyline points="17 8 12 3 7 8" />
               <line x1="12" y1="3" x2="12" y2="15" />
             </svg>
-            <p className="upload-text">
-              {uploading ? 'Uploading...' : 'Drag & drop an image here or click to browse'}
-            </p>
-            <p className="upload-hint">Supported: JPEG, PNG, GIF, WebP (max 10MB)</p>
-          </div>
+            <strong>{uploading ? 'Uploading image…' : 'Choose a product image'}</strong>
+            <small>Drag and drop, or browse · JPEG, PNG, GIF, WebP · Max 10MB</small>
+          </span>
         )}
-      </div>
-
-      {error && (
-        <div className="upload-error">
-          <p>{error}</p>
-        </div>
-      )}
-
-      <style jsx>{`
-        .image-upload-container {
-          width: 100%;
-          margin: 10px 0;
-        }
-
-        .upload-area {
-          border: 2px dashed #cbd5e0;
-          border-radius: 8px;
-          padding: 40px 20px;
-          text-align: center;
-          cursor: pointer;
-          transition: all 0.3s ease;
-          background-color: #f7fafc;
-        }
-
-        .upload-area:hover {
-          border-color: #4299e1;
-          background-color: #ebf8ff;
-        }
-
-        .upload-area.drag-active {
-          border-color: #4299e1;
-          background-color: #ebf8ff;
-          transform: scale(1.02);
-        }
-
-        .upload-area.uploading {
-          opacity: 0.6;
-          pointer-events: none;
-        }
-
-        .preview-container {
-          position: relative;
-          max-width: 400px;
-          margin: 0 auto;
-        }
-
-        .preview-image {
-          max-width: 100%;
-          max-height: 300px;
-          object-fit: contain;
-          border-radius: 8px;
-        }
-
-        .preview-overlay {
-          position: absolute;
-          top: 0;
-          left: 0;
-          right: 0;
-          bottom: 0;
-          background-color: rgba(0, 0, 0, 0.7);
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          opacity: 0;
-          transition: opacity 0.3s ease;
-          border-radius: 8px;
-        }
-
-        .preview-overlay p {
-          color: white;
-          font-size: 14px;
-          margin: 0;
-        }
-
-        .preview-container:hover .preview-overlay {
-          opacity: 1;
-        }
-
-        .upload-placeholder {
-          color: #718096;
-        }
-
-        .upload-placeholder svg {
-          margin: 0 auto 16px;
-          color: #a0aec0;
-        }
-
-        .upload-text {
-          font-size: 16px;
-          font-weight: 500;
-          margin-bottom: 8px;
-          color: #2d3748;
-        }
-
-        .upload-hint {
-          font-size: 13px;
-          color: #a0aec0;
-          margin-top: 8px;
-        }
-
-        .upload-error {
-          margin-top: 12px;
-          padding: 12px;
-          background-color: #fed7d7;
-          border: 1px solid #fc8181;
-          border-radius: 6px;
-        }
-
-        .upload-error p {
-          color: #c53030;
-          font-size: 14px;
-          margin: 0;
-        }
-      `}</style>
+        {uploading && <span className="upload-progress">Uploading securely…</span>}
+      </button>
+      {error && <p className="upload-error" role="alert">{error}</p>}
+      {preview && !uploading && !error && <p className="upload-success">Image ready</p>}
     </div>
   );
 }
