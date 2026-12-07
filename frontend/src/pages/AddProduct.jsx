@@ -1,196 +1,70 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../api/axios';
 import ImageUpload from '../components/ImageUpload';
 import './Seller.css';
 
 function AddProduct() {
   const navigate = useNavigate();
-  const [formData, setFormData] = useState({
-    name: '',
-    price: '',
-    description: '',
-    category: '',
-    stock: '',
-    image: ''
-  });
+  const queryClient = useQueryClient();
+  const [formData, setFormData] = useState({ name: '', price: '', description: '', category: '', stock: '', image: '' });
   const [error, setError] = useState('');
   const [imageUploading, setImageUploading] = useState(false);
 
   const addProductMutation = useMutation({
-    mutationFn: async (data) => {
-      const response = await api.post('/products', data);
-      return response.data;
-    },
-    onSuccess: () => {
-      alert('✅ Product added successfully!');
+    mutationFn: async (data) => (await api.post('/products', data)).data,
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['seller-products'] });
+      await queryClient.invalidateQueries({ queryKey: ['products'] });
       navigate('/seller/dashboard');
     },
-    onError: (error) => {
-      console.error('Add product failed:', error.message);
-      
-      let errorMsg = 'Failed to add product';
-      
-      if (!error.response) {
-        // Network error or server not responding
-        errorMsg = 'Network error. Please check if the server is running.';
-      } else if (error.response.status === 401) {
-        errorMsg = 'Session expired. Please log in again.';
-        setTimeout(() => navigate('/login'), 2000);
-      } else if (error.response.status === 400 && error.response.data?.error) {
-        // Validation error
-        errorMsg = error.response.data.error;
-      } else if (error.response.data?.error) {
-        errorMsg = error.response.data.error;
-      } else if (error.message) {
-        errorMsg = error.message;
-      }
-      
-      setError(errorMsg);
-      alert('❌ ' + errorMsg);
+    onError: (err) => {
+      const message = err.response?.data?.error || (err.response ? 'Could not add product. Check the details and try again.' : 'Network error. Please check your connection and try again.');
+      setError(message);
     }
   });
+
+  const handleChange = (e) => setFormData((current) => ({ ...current, [e.target.name]: e.target.value }));
 
   const handleSubmit = (e) => {
     e.preventDefault();
     setError('');
-    
-    // Validate required fields
-    if (!formData.name || !formData.price || !formData.description || !formData.category || !formData.stock) {
-      const errorMsg = 'Please fill in all required fields';
-      setError(errorMsg);
-      alert('❌ ' + errorMsg);
+    if (!formData.name.trim() || !formData.price || !formData.description.trim() || !formData.category || formData.stock === '') {
+      setError('Please complete all required fields.');
       return;
     }
-    
-    addProductMutation.mutate({
-      ...formData,
-      price: parseFloat(formData.price),
-      stock: parseInt(formData.stock),
-      image: formData.image || '' // Ensure image is at least empty string
-    });
+    if (!Number.isFinite(Number(formData.price)) || Number(formData.price) < 0 || !Number.isInteger(Number(formData.stock)) || Number(formData.stock) < 0) {
+      setError('Enter a valid non-negative price and whole-number stock quantity.');
+      return;
+    }
+    addProductMutation.mutate({ ...formData, name: formData.name.trim(), price: Number(formData.price), stock: Number(formData.stock) });
   };
 
-  const handleChange = (e) => {
-    setFormData({ ...formData, [e.target.name]: e.target.value });
-  };
+  const busy = addProductMutation.isPending || imageUploading;
 
   return (
-    <div className="seller-form-page">
-      <h1>Add New Product</h1>
-
-      <div className="form-container">
-        {error && <div className="error-message">{error}</div>}
-
-        <form onSubmit={handleSubmit}>
-          <div className="form-group">
-            <label htmlFor="name">Product Name *</label>
-            <input
-              type="text"
-              id="name"
-              name="name"
-              value={formData.name}
-              onChange={handleChange}
-              required
-            />
-          </div>
-
-          <div className="form-row">
-            <div className="form-group">
-              <label htmlFor="price">Price (₹) *</label>
-              <input
-                type="number"
-                id="price"
-                name="price"
-                value={formData.price}
-                onChange={handleChange}
-                min="0"
-                step="0.01"
-                required
-              />
-            </div>
-
-            <div className="form-group">
-              <label htmlFor="stock">Stock *</label>
-              <input
-                type="number"
-                id="stock"
-                name="stock"
-                value={formData.stock}
-                onChange={handleChange}
-                min="0"
-                required
-              />
-            </div>
-          </div>
-
-          <div className="form-group">
-            <label htmlFor="category">Category *</label>
-            <select
-              id="category"
-              name="category"
-              value={formData.category}
-              onChange={handleChange}
-              required
-            >
-              <option value="">Select a category</option>
-              <option value="Electronics">Electronics</option>
-              <option value="Fashion">Fashion</option>
-              <option value="Home">Home & Garden</option>
-              <option value="Sports">Sports</option>
-              <option value="Books">Books</option>
-              <option value="Other">Other</option>
-            </select>
-          </div>
-
-          <div className="form-group">
-            <label htmlFor="description">Description *</label>
-            <textarea
-              id="description"
-              name="description"
-              value={formData.description}
-              onChange={handleChange}
-              rows="5"
-              required
-            />
-          </div>
-
-          <div className="form-group">
-            <label htmlFor="image">Product Image</label>
-            <ImageUpload 
-              onImageUpload={(imagePath) => {
-                setFormData({ ...formData, image: imagePath });
-              }}
-              onUploadStart={() => setImageUploading(true)}
-              onUploadEnd={() => setImageUploading(false)}
-            />
-            {formData.image && (
-              <p style={{ color: 'green', fontSize: '0.9rem', marginTop: '0.5rem' }}>
-                ✓ Image uploaded successfully
-              </p>
-            )}
-          </div>
-
-          <div className="form-actions">
-            <button
-              type="button"
-              onClick={() => navigate('/seller/dashboard')}
-              className="btn btn-secondary"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="btn btn-primary"
-              disabled={addProductMutation.isPending || imageUploading}
-            >
-              {imageUploading ? 'Uploading Image...' : addProductMutation.isPending ? 'Adding...' : 'Add Product'}
-            </button>
-          </div>
-        </form>
+    <main className="seller-form-page">
+      <div className="seller-form-heading">
+        <div><span className="seller-form-eyebrow">SELLER WORKSPACE</span><h1>Add New Product</h1><p>Enter the product details below to publish a new listing.</p></div>
+        <button type="button" className="btn btn-secondary" onClick={() => navigate('/seller/dashboard')}>← Back to dashboard</button>
       </div>
-    </div>
+      <section className="form-container seller-product-form-card">
+        {error && <div className="error-message" role="alert">{error}</div>}
+        <form onSubmit={handleSubmit}>
+          <div className="seller-form-section-title"><h2>Product information</h2><p>Fields marked * are required.</p></div>
+          <div className="form-group"><label htmlFor="name">Product name *</label><input id="name" name="name" value={formData.name} onChange={handleChange} maxLength={120} placeholder="e.g. Wireless headphones" required /></div>
+          <div className="form-row">
+            <div className="form-group"><label htmlFor="price">Price (₹) *</label><input id="price" name="price" type="number" min="0" step="0.01" value={formData.price} onChange={handleChange} placeholder="0.00" required /></div>
+            <div className="form-group"><label htmlFor="stock">Available stock *</label><input id="stock" name="stock" type="number" min="0" step="1" value={formData.stock} onChange={handleChange} placeholder="0" required /></div>
+          </div>
+          <div className="form-group"><label htmlFor="category">Category *</label><select id="category" name="category" value={formData.category} onChange={handleChange} required><option value="">Select a category</option><option value="Electronics">Electronics</option><option value="Fashion">Fashion</option><option value="Home">Home &amp; Garden</option><option value="Sports">Sports</option><option value="Books">Books</option><option value="Other">Other</option></select></div>
+          <div className="form-group"><label htmlFor="description">Description *</label><textarea id="description" name="description" value={formData.description} onChange={handleChange} rows={4} maxLength={2000} placeholder="Describe the product, its features and condition…" required /></div>
+          <div className="form-group"><label>Product image</label><ImageUpload onImageUpload={(image) => setFormData((current) => ({ ...current, image }))} onUploadStart={() => setImageUploading(true)} onUploadEnd={() => setImageUploading(false)} /></div>
+          <div className="seller-form-footer"><span>{imageUploading ? 'Please wait while the image uploads.' : 'You can add a product image now or leave it blank.'}</span><div className="form-actions"><button type="button" className="btn btn-secondary" onClick={() => navigate('/seller/dashboard')} disabled={busy}>Cancel</button><button type="submit" className="btn btn-primary" disabled={busy}>{imageUploading ? 'Uploading image…' : addProductMutation.isPending ? 'Publishing…' : 'Add Product'}</button></div></div>
+        </form>
+      </section>
+    </main>
   );
 }
 
