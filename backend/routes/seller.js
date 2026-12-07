@@ -13,28 +13,30 @@ const requireSeller = (req, res, next) => {
 };
 router.use(authMiddleware, requireSeller);
 
-// Get products created by the logged-in seller
+// Return only active products in the seller's dashboard. Archived products remain
+// in MongoDB to preserve historical order references, but are no longer manageable
+// or visible as current listings.
 router.get('/products', async (req, res) => {
   try {
-    const products = await Product.find({ seller: req.user._id });
+    const products = await Product.find({ seller: req.user._id, isActive: true })
+      .sort({ createdAt: -1 })
+      .lean();
     res.json(products);
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch products' });
   }
 });
 
-// Get orders for the seller's products
+// Get orders for the seller's products. Include archived products here because
+// old orders must remain visible after a listing is removed.
 router.get('/orders', async (req, res) => {
   try {
-    const products = await Product.find({ seller: req.user._id });
+    const products = await Product.find({ seller: req.user._id }).select('_id');
     const productIds = products.map(p => p._id);
     const candidates = await Order.find({ 'items.product': { $in: productIds } })
       .populate('user', 'name phone')
       .populate('items.product')
       .sort({ createdAt: -1 });
-    // The current data model has one order-level status. Only expose orders
-    // whose complete item set belongs to this seller; mixed orders are hidden
-    // rather than leaking another seller's fulfilment details.
     const orders = candidates.filter((order) => order.items.length > 0 && order.items.every((item) =>
       item.product && item.product.seller?.toString() === req.user._id.toString()
     ));
@@ -45,8 +47,6 @@ router.get('/orders', async (req, res) => {
 });
 
 // Update fulfilment status only when every order item belongs to this seller.
-// The data model stores one status per order, so allowing one seller to update
-// a mixed-seller order would modify another seller's fulfilment state too.
 router.patch('/orders/:orderId/status', async (req, res) => {
   try {
     const { status } = req.body;
