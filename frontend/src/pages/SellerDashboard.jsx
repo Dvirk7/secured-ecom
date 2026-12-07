@@ -1,57 +1,62 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import api from '../api/axios';
 import { getImageUrl, getPlaceholderImage } from '../utils/imageHelper';
 import './Seller.css';
 
 function SellerDashboard() {
+  const queryClient = useQueryClient();
   const [showNotifyModal, setShowNotifyModal] = useState(false);
-  const [notifyForm, setNotifyForm] = useState({
-    title: '',
-    message: '',
-    type: 'promotion'
-  });
+  const [notifyForm, setNotifyForm] = useState({ title: '', message: '', type: 'promotion' });
   const [notifyLoading, setNotifyLoading] = useState(false);
   const [notifySuccess, setNotifySuccess] = useState('');
   const [notifyError, setNotifyError] = useState('');
+  const [productActionError, setProductActionError] = useState('');
 
-  const { data: products, isLoading } = useQuery({
+  const { data: products = [], isLoading, isError, refetch } = useQuery({
     queryKey: ['seller-products'],
-    queryFn: async () => {
-      const response = await api.get('/seller/products');
-      return response.data;
-    },
+    queryFn: async () => (await api.get('/seller/products')).data,
   });
+
+  const removeProductMutation = useMutation({
+    mutationFn: async (productId) => (await api.delete(`/products/${productId}`)).data,
+    onSuccess: async () => {
+      setProductActionError('');
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['seller-products'] }),
+        queryClient.invalidateQueries({ queryKey: ['products'] }),
+        queryClient.invalidateQueries({ queryKey: ['product'] }),
+      ]);
+    },
+    onError: (err) => setProductActionError(err.response?.data?.error || 'Could not remove this product. Please try again.'),
+  });
+
+  const handleRemoveProduct = (product) => {
+    const confirmed = window.confirm(`Remove "${product.name}" from your active catalogue? It will no longer appear to buyers. Existing order history will be preserved.`);
+    if (confirmed) removeProductMutation.mutate(product._id);
+  };
 
   const handleSendNotification = async (e) => {
     e.preventDefault();
-    
     if (!notifyForm.title.trim() || !notifyForm.message.trim()) {
       setNotifyError('Title and message are required');
       return;
     }
-    
     if (notifyForm.message.length > 300) {
-      setNotifyError('Message should be under 300 characters (about 3-4 lines)');
+      setNotifyError('Message should be under 300 characters');
       return;
     }
-
     setNotifyLoading(true);
     setNotifyError('');
-
     try {
       await api.post('/community/notifications', {
-        title: notifyForm.title,
-        message: notifyForm.message,
-        type: notifyForm.type,
-        targetAudience: 'all',
-        priority: 'medium'
+        title: notifyForm.title, message: notifyForm.message, type: notifyForm.type,
+        targetAudience: 'all', priority: 'medium'
       });
-      
       setNotifySuccess('Notification sent to all buyers!');
       setNotifyForm({ title: '', message: '', type: 'promotion' });
-      setTimeout(() => {
+      window.setTimeout(() => {
         setNotifySuccess('');
         setShowNotifyModal(false);
       }, 2000);
@@ -65,251 +70,97 @@ function SellerDashboard() {
   return (
     <div className="seller-dashboard">
       <div className="dashboard-header">
-        <h1>Seller Dashboard</h1>
-        <div style={{ display: 'flex', gap: '1rem' }}>
-          <button 
-            onClick={() => setShowNotifyModal(true)} 
-            className="btn btn-notify"
-            style={{ 
-              background: '#10b981', 
-              color: 'white', 
-              padding: '0.75rem 1.5rem',
-              borderRadius: '8px',
-              border: 'none',
-              cursor: 'pointer',
-              fontWeight: '600',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.5rem'
-            }}
-          >
-            🔔 Send Notification
-          </button>
-          <Link to="/seller/orders" className="btn btn-secondary">
-            📦 Manage Orders
-          </Link>
-          <Link to="/seller/add-product" className="btn btn-primary">
-            + Add New Product
-          </Link>
+        <div>
+          <h1>Seller Dashboard</h1>
+          <p className="seller-dashboard-subtitle">Manage your listings, inventory and orders.</p>
+        </div>
+        <div className="seller-dashboard-actions">
+          <button onClick={() => setShowNotifyModal(true)} className="btn btn-notify">🔔 Send Notification</button>
+          <Link to="/seller/orders" className="btn btn-secondary">📦 Manage Orders</Link>
+          <Link to="/seller/add-product" className="btn btn-primary">+ Add New Product</Link>
         </div>
       </div>
 
-      {/* Notification Modal */}
       {showNotifyModal && (
-        <div 
-          className="modal-overlay" 
-          onClick={() => setShowNotifyModal(false)}
-          style={{
-            position: 'fixed',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            background: 'rgba(0,0,0,0.5)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000
-          }}
-        >
-          <div 
-            className="modal"
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              background: 'white',
-              padding: '2rem',
-              borderRadius: '12px',
-              width: '100%',
-              maxWidth: '500px',
-              boxShadow: '0 20px 50px rgba(0,0,0,0.3)'
-            }}
-          >
-            <h2 style={{ marginBottom: '1.5rem', color: '#333' }}>
-              🔔 Send Notification to Buyers
-            </h2>
-            
-            {notifySuccess && (
-              <div style={{ 
-                padding: '1rem', 
-                background: '#d1fae5', 
-                color: '#065f46', 
-                borderRadius: '8px', 
-                marginBottom: '1rem' 
-              }}>
-                ✅ {notifySuccess}
-              </div>
-            )}
-            
-            {notifyError && (
-              <div style={{ 
-                padding: '1rem', 
-                background: '#fee2e2', 
-                color: '#991b1b', 
-                borderRadius: '8px', 
-                marginBottom: '1rem' 
-              }}>
-                ❌ {notifyError}
-              </div>
-            )}
-
+        <div className="modal-overlay" onClick={() => setShowNotifyModal(false)}>
+          <div className="modal seller-notify-modal" onClick={(e) => e.stopPropagation()}>
+            <h2>🔔 Send Notification to Buyers</h2>
+            {notifySuccess && <div className="success-message">{notifySuccess}</div>}
+            {notifyError && <div className="error-message">{notifyError}</div>}
             <form onSubmit={handleSendNotification}>
-              <div style={{ marginBottom: '1rem' }}>
-                <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: '600' }}>
-                  Notification Type
-                </label>
-                <select
-                  value={notifyForm.type}
-                  onChange={(e) => setNotifyForm({ ...notifyForm, type: e.target.value })}
-                  style={{
-                    width: '100%',
-                    padding: '0.75rem',
-                    borderRadius: '8px',
-                    border: '1px solid #d1d5db',
-                    fontSize: '1rem'
-                  }}
-                >
+              <div className="form-group">
+                <label>Notification Type</label>
+                <select value={notifyForm.type} onChange={(e) => setNotifyForm({ ...notifyForm, type: e.target.value })}>
                   <option value="promotion">🏷️ Promotion / Offer</option>
                   <option value="announcement">📢 Announcement</option>
                   <option value="update">📦 Product Update</option>
                   <option value="alert">⚠️ Alert</option>
                 </select>
               </div>
-
-              <div style={{ marginBottom: '1rem' }}>
-                <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: '600' }}>
-                  Title
-                </label>
-                <input
-                  type="text"
-                  value={notifyForm.title}
-                  onChange={(e) => setNotifyForm({ ...notifyForm, title: e.target.value })}
-                  placeholder="e.g., 🎉 50% OFF on all products!"
-                  maxLength={100}
-                  style={{
-                    width: '100%',
-                    padding: '0.75rem',
-                    borderRadius: '8px',
-                    border: '1px solid #d1d5db',
-                    fontSize: '1rem'
-                  }}
-                />
+              <div className="form-group">
+                <label>Title</label>
+                <input value={notifyForm.title} onChange={(e) => setNotifyForm({ ...notifyForm, title: e.target.value })} maxLength={100} required />
               </div>
-
-              <div style={{ marginBottom: '1rem' }}>
-                <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: '600' }}>
-                  Message (max 300 characters)
-                </label>
-                <textarea
-                  value={notifyForm.message}
-                  onChange={(e) => setNotifyForm({ ...notifyForm, message: e.target.value })}
-                  placeholder="Write your offer details here... (3-4 lines)"
-                  maxLength={300}
-                  rows={4}
-                  style={{
-                    width: '100%',
-                    padding: '0.75rem',
-                    borderRadius: '8px',
-                    border: '1px solid #d1d5db',
-                    fontSize: '1rem',
-                    resize: 'vertical'
-                  }}
-                />
-                <small style={{ color: '#6b7280' }}>
-                  {notifyForm.message.length}/300 characters
-                </small>
+              <div className="form-group">
+                <label>Message (max 300 characters)</label>
+                <textarea value={notifyForm.message} onChange={(e) => setNotifyForm({ ...notifyForm, message: e.target.value })} maxLength={300} rows={4} required />
+                <small>{notifyForm.message.length}/300 characters</small>
               </div>
-
-              <div style={{ display: 'flex', gap: '1rem', marginTop: '1.5rem' }}>
-                <button
-                  type="submit"
-                  disabled={notifyLoading}
-                  style={{
-                    flex: 1,
-                    padding: '0.75rem',
-                    background: '#10b981',
-                    color: 'white',
-                    border: 'none',
-                    borderRadius: '8px',
-                    fontSize: '1rem',
-                    fontWeight: '600',
-                    cursor: notifyLoading ? 'not-allowed' : 'pointer',
-                    opacity: notifyLoading ? 0.7 : 1
-                  }}
-                >
-                  {notifyLoading ? 'Sending...' : '📤 Send to All Buyers'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowNotifyModal(false)}
-                  style={{
-                    padding: '0.75rem 1.5rem',
-                    background: '#f3f4f6',
-                    color: '#374151',
-                    border: 'none',
-                    borderRadius: '8px',
-                    fontSize: '1rem',
-                    cursor: 'pointer'
-                  }}
-                >
-                  Cancel
-                </button>
+              <div className="form-actions">
+                <button type="button" className="btn btn-secondary" onClick={() => setShowNotifyModal(false)}>Cancel</button>
+                <button type="submit" className="btn btn-primary" disabled={notifyLoading}>{notifyLoading ? 'Sending…' : 'Send to All Buyers'}</button>
               </div>
             </form>
           </div>
         </div>
       )}
 
-      {isLoading ? (
-        <div className="loading">Loading products...</div>
-      ) : (
-        <div className="products-table">
-          <h2>My Products ({products?.length || 0})</h2>
-          {!products || products.length === 0 ? (
-            <div className="no-products">
-              <p>You haven't added any products yet.</p>
-              <Link to="/seller/add-product" className="btn btn-primary">
-                Add Your First Product
-              </Link>
-            </div>
-          ) : (
+      {productActionError && <div className="error-message" role="alert">{productActionError}</div>}
+      <section className="products-table">
+        <div className="seller-products-heading">
+          <div>
+            <h2>My Products</h2>
+            <p>Active listings: {products.length}</p>
+          </div>
+          <button type="button" className="seller-refresh-button" onClick={() => refetch()}>Refresh list</button>
+        </div>
+        {isLoading ? <div className="loading">Loading products…</div> : isError ? (
+          <div className="empty-state">
+            <p>Unable to load your products.</p>
+            <button className="btn btn-secondary" onClick={() => refetch()}>Try again</button>
+          </div>
+        ) : products.length === 0 ? (
+          <div className="no-products">
+            <p>You have no active products. Add a product to make it available to buyers.</p>
+            <Link to="/seller/add-product" className="btn btn-primary">Add Your First Product</Link>
+          </div>
+        ) : (
+          <div className="seller-products-table-wrap">
             <table>
-              <thead>
-                <tr>
-                  <th>Image</th>
-                  <th>Name</th>
-                  <th>Price</th>
-                  <th>Stock</th>
-                  <th>Category</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
+              <thead><tr><th>Image</th><th>Name</th><th>Price</th><th>Stock</th><th>Category</th><th>Actions</th></tr></thead>
               <tbody>
                 {products.map((product) => (
                   <tr key={product._id}>
-                    <td>
-                      <img
-                        src={getImageUrl(product.image) || getPlaceholderImage(50, 50)}
-                        alt={product.name}
-                        className="product-thumb"
-                        onError={(e) => e.target.src = getPlaceholderImage(50, 50)}
-                      />
-                    </td>
+                    <td><img src={getImageUrl(product.image) || getPlaceholderImage(50, 50)} alt={product.name} className="product-thumb" onError={(e) => { e.currentTarget.src = getPlaceholderImage(50, 50); }} /></td>
                     <td>{product.name}</td>
-                    <td>₹{product.price?.toLocaleString()}</td>
+                    <td>₹{Number(product.price || 0).toLocaleString('en-IN')}</td>
                     <td>{product.stock}</td>
                     <td>{product.category}</td>
                     <td>
-                      <Link to={`/seller/edit-product/${product._id}`} className="btn-edit">
-                        Edit
-                      </Link>
+                      <div className="seller-product-actions">
+                        <Link to={`/seller/edit-product/${product._id}`} className="btn-edit">Edit</Link>
+                        <button type="button" className="btn-danger seller-remove-button" onClick={() => handleRemoveProduct(product)} disabled={removeProductMutation.isPending}>
+                          {removeProductMutation.isPending && removeProductMutation.variables === product._id ? 'Removing…' : 'Remove'}
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
-          )}
-        </div>
-      )}
+          </div>
+        )}
+      </section>
     </div>
   );
 }
