@@ -9,23 +9,23 @@ const api = axios.create({
   },
 });
 
-// Attach JWT to every outgoing request
+// Attach JWT to every outgoing request. Let the browser/Axios set the
+// multipart boundary for FormData; a manually forced JSON content type breaks uploads.
 api.interceptors.request.use(
   (config) => {
     const isAdminRoute = window.location.pathname.startsWith('/admin');
     const token = isAdminRoute ? sessionStorage.getItem('admin-session-token') : localStorage.getItem('token');
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
+    if (token) config.headers.Authorization = `Bearer ${token}`;
+
+    if (typeof FormData !== 'undefined' && config.data instanceof FormData) {
+      delete config.headers['Content-Type'];
+      delete config.headers['content-type'];
     }
     return config;
   },
   (error) => Promise.reject(error)
 );
 
-// Handle 401 responses — clear local state and redirect to login.
-// Note: we don't call api.post('/auth/logout') here because the server
-// already rejected the token (expired/invalid), so blacklisting it is
-// unnecessary. We just clean up client-side state.
 api.interceptors.response.use(
   (response) => response,
   (error) => {
@@ -34,7 +34,6 @@ api.interceptors.response.use(
       if (window.location.pathname !== '/access-restricted') window.location.assign('/access-restricted');
     }
     if (error.response?.status === 401) {
-      // Avoid redirect loop if already on a login page
       const isLoginPage = window.location.pathname.includes('/login') ||
                           window.location.pathname.includes('/admin');
       localStorage.removeItem('token');
